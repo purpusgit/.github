@@ -42,12 +42,19 @@ def _write(d, path, text):
         fh.write(text)
 
 
-def run_gate(base_text, head_text, path=WF):
-    """Run the gate over a base commit and a head commit; return (rc, stdout)."""
+def run_gate(base_text, head_text, path=WF, extra=None):
+    """Run the gate over a base commit and a head commit; return (rc, stdout).
+
+    `extra` writes unchanged support files (for example a reusable workflow a
+    `with:` points at) into both commits.
+    """
+    extra = extra or {}
     with tempfile.TemporaryDirectory() as d:
         _git(d, "init", "-q")
         if base_text is not None:
             _write(d, path, base_text)
+        for extra_path, extra_text in extra.items():
+            _write(d, extra_path, extra_text)
         _git(d, "add", "-A")
         _git(d, "commit", "-qm", "base", "--allow-empty")
         base = subprocess.run(
@@ -95,16 +102,18 @@ def test_swallowed_failure_in_run_fails():
         assert_hit(head, reason)
 
 
-def test_advisory_mode_fails():
-    # (c) as a `with:` value and as an input `default:`.
-    with_head = BASE + """  call:
-    uses: purpusgit/.github/.github/workflows/reusable-x.yml@main
+def test_advisory_mode_only_fails_in_block_gates():
+    # (c) fails in a `# gate-kind: block` file, as a `with:` value and as an
+    # input `default:`, and when the `with:` drives a block reusable workflow.
+    call = """  call:
+    uses: ./.github/workflows/reusable-x.yml
     with:
       fail_mode: advisory
 """
-    assert_hit(with_head, "warn/report/advisory")
+    assert_hit("# gate-kind: block\n" + BASE + call, "warn/report/advisory")
 
-    input_head = """name: ci
+    input_head = """# gate-kind: block
+name: ci
 on:
   pull_request:
   workflow_call:
@@ -120,12 +129,37 @@ jobs:
 """
     assert_hit(input_head, "warn/report/advisory")
 
+    # A `with:` that targets a block reusable workflow fails even though this
+    # file is not itself a block gate.
+    rc, out = run_gate(
+        BASE,
+        BASE + call,
+        extra={".github/workflows/reusable-x.yml": "# gate-kind: block\n" + BASE},
+    )
+    assert rc == 1 and "warn/report/advisory" in out, out
 
-def test_warning_annotation_in_run_fails():
+    # The same mode in a warn gate is allowed.
+    rc, out = run_gate(BASE, "# gate-kind: warn\n" + BASE + call)
+    assert rc == 0, out
+
+
+def test_reusable_without_gate_kind_fails():
+    path = ".github/workflows/reusable-x.yml"
+    rc, out = run_gate(None, BASE, path=path)
+    assert rc == 1, out
+    assert "gate without gate-kind" in out, out
+    # Adding the declaration clears it.
+    rc, out = run_gate(None, "# gate-kind: warn\n" + BASE, path=path)
+    assert rc == 0, out
+
+
+def test_warning_annotation_in_run_passes():
+    # ::warning is how the warn-ack check sees a warning; it is not a bypass.
     head = BASE.replace(
         "          echo hi\n", '          echo "::warning::this step is flaky"\n'
     )
-    assert_hit(head, "::warning")
+    rc, out = run_gate(BASE, head)
+    assert rc == 0, out
 
 
 def test_removed_violation_passes():

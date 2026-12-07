@@ -8,8 +8,14 @@ Added lines only. For every added line in `.github/workflows/*.y*ml` and
   (a) `continue-on-error: true` (any case/spacing, or `${{ true }}`);
   (b) `|| true` or `|| :` inside a `run:` step;
   (c) a `mode` / `*_mode` key (an input `default:` or a `with:` value) set to
-      warn, report or advisory;
-  (d) `::warning` inside a `run:` step.
+      warn, report or advisory, but only in a `# gate-kind: block` file or a
+      `with:` that targets a reusable workflow carrying `# gate-kind: block`.
+      In a `# gate-kind: warn` file it is allowed. `::warning` annotations are
+      allowed: the warn-ack check reads them.
+
+A reusable workflow under `.github/workflows/reusable-*.yml` that the diff
+adds or changes must carry a `# gate-kind: block|warn` line, or it fails with
+"gate without gate-kind".
 
 A workflow whose `on:` has none of pull_request, pull_request_target or
 merge_group is a monitor and is exempt, but only when the file carries a
@@ -44,9 +50,12 @@ COE_TRUE = re.compile(
 # group keeps the spelling so the diagnostic names the one that was written --
 # asserting on a shared message would not tell `|| :` from `|| true`.
 SWALLOW = re.compile(r"\|\|\s*(true\b|:(?=\s|;|$))")
-# (d) warning annotation, applied to lines inside a run step.
-ANNOTATION = re.compile(r"::warning\b")
 DIGEST_OWNER = re.compile(r"(?m)^[ \t]*#[^\n]*\bdigest-owner:\s*\S+")
+GATE_KIND = re.compile(r"(?m)^[ \t]*#[^\n]*\bgate-kind:\s*([A-Za-z0-9_-]+)")
+REUSABLE = re.compile(r"^\.github/workflows/reusable-[^/]+\.ya?ml$")
+# `uses:` may name a local workflow or one in another repo; the capture keeps
+# the repo-relative path so a block gate can be found in this checkout.
+USES_WORKFLOW = re.compile(r"(?:^|/)(\.github/workflows/[^@\s]+\.ya?ml)(?:@\S*)?$")
 ON_KEY = re.compile(r"(?m)^\s*on\s*:")
 RUN_LINE = re.compile(r"^(\s*(?:-\s+)?)run\s*:\s*(.*)$")
 
@@ -138,20 +147,32 @@ def run_ranges(node, out):
             run_ranges(item, out)
 
 
-def mode_lines(node, out):
-    """0-based lines of warn/report/advisory mode values in inputs or `with:`."""
+def collect_modes(node, defaults, withs):
+    """Collect warn/report/advisory mode values.
+
+    `defaults` gets 0-based lines of input defaults; `withs` gets
+    `(key_line, value_line, uses)` for every `with:` value, where `uses` is the
+    sibling `uses:` of the same mapping (the reusable workflow it targets).
+    """
     if isinstance(node, yaml.MappingNode):
+        uses, with_node = None, None
         for key, value in node.value:
-            if _key(key) == "with" and isinstance(value, yaml.MappingNode):
-                for with_key, with_value in value.value:
-                    if (
-                        MODE_KEY.match(_key(with_key) or "")
-                        and isinstance(with_value, yaml.ScalarNode)
-                        and with_value.value.strip().lower() in MODE_VALUES
-                    ):
-                        out.add(with_key.start_mark.line)
-                        out.add(with_value.start_mark.line)
-            elif _key(key) == "inputs" and isinstance(value, yaml.MappingNode):
+            if _key(key) == "uses" and isinstance(value, yaml.ScalarNode):
+                uses = value.value
+            elif _key(key) == "with" and isinstance(value, yaml.MappingNode):
+                with_node = value
+        if with_node is not None:
+            for with_key, with_value in with_node.value:
+                if (
+                    MODE_KEY.match(_key(with_key) or "")
+                    and isinstance(with_value, yaml.ScalarNode)
+                    and with_value.value.strip().lower() in MODE_VALUES
+                ):
+                    withs.append(
+                        (with_key.start_mark.line, with_value.start_mark.line, uses)
+                    )
+        for key, value in node.value:
+            if _key(key) == "inputs" and isinstance(value, yaml.MappingNode):
                 for input_key, input_value in value.value:
                     if not (
                         MODE_KEY.match(_key(input_key) or "")
@@ -164,12 +185,26 @@ def mode_lines(node, out):
                             and isinstance(default_value, yaml.ScalarNode)
                             and default_value.value.strip().lower() in MODE_VALUES
                         ):
-                            out.add(input_key.start_mark.line)
-                            out.add(default_value.start_mark.line)
-            mode_lines(value, out)
+                            defaults.add(input_key.start_mark.line)
+                            defaults.add(default_value.start_mark.line)
+            collect_modes(value, defaults, withs)
     elif isinstance(node, yaml.SequenceNode):
         for item in node.value:
-            mode_lines(item, out)
+            collect_modes(item, defaults, withs)
+
+
+def _workflow_path(uses):
+    """Repo-relative `.github/workflows/...` path named by a `uses:`, else None."""
+    if not uses:
+        return None
+    m = USES_WORKFLOW.search(uses.strip())
+    return m.group(1) if m else None
+
+
+def gate_kind(text):
+    """The file's `# gate-kind:` value lowercased, or None when absent."""
+    m = GATE_KIND.search(text)
+    return m.group(1).lower() if m else None
 
 
 MODE_KEY_LINE = re.compile(
@@ -234,9 +269,10 @@ def fallback_mode_lines(lines):
     return bad
 
 
-def check_file(path, text, added):
+def check_file(path, text, added, resolve=None):
     """Return `(line, reason)` hits for one file's added lines."""
     lines = text.splitlines()
+    kind = gate_kind(text)
 
     monitor = None
     if path.startswith(".github/workflows/") and yaml is not None:
@@ -268,14 +304,29 @@ def check_file(path, text, added):
         for start, end in ranges:
             run_lines.update(range(start + 1, end + 2))
         in_run = run_lines.__contains__
-        mode_found = set()
-        mode_lines(parsed, mode_found)
-        mode = {n + 1 for n in mode_found}
+        defaults, withs = set(), []
+        collect_modes(parsed, defaults, withs)
+        # An input default is governed by this file's own gate kind. A `with:`
+        # value is also dangerous when it drives a reusable gate that is block.
+        mode = ({n + 1 for n in defaults} if kind == "block" else set())
+        if kind == "block":
+            mode |= {key + 1 for key, _, _ in withs}
+        for key_line, value_line, uses in withs:
+            target = _workflow_path(uses)
+            if target is None:
+                continue
+            target_text = text if target == path else (resolve(target) if resolve else None)
+            if target_text is not None and gate_kind(target_text) == "block":
+                # Both the key line and its value are valid diagnostics.
+                mode.add(key_line + 1)
+                mode.add(value_line + 1)
     else:
         in_run = fallback_run_lines(lines).__contains__
-        mode = fallback_mode_lines(lines)
+        mode = fallback_mode_lines(lines) if kind == "block" else set()
 
     found = []
+    if REUSABLE.match(path) and added and kind is None:
+        found.append((min(added), "gate without gate-kind"))
     for lineno in sorted(added):
         line = added[lineno]
         if COE_TRUE.match(line):
@@ -286,8 +337,6 @@ def check_file(path, text, added):
             found.append((lineno, f"run step swallows a failure with '{spelled}'"))
         if lineno in mode:
             found.append((lineno, "mode set to warn/report/advisory"))
-        if ANNOTATION.search(line) and in_run(lineno):
-            found.append((lineno, "run step emits ::warning"))
     return ([monitor] if monitor else []) + found
 
 
@@ -302,6 +351,17 @@ def main(argv):
         print(exc.stderr.strip() or "git diff failed", file=sys.stderr)
         return 2
 
+    cache = {}
+
+    def resolve(path):
+        """Head content of a file named by a `uses:`, or None if absent."""
+        if path not in cache:
+            try:
+                cache[path] = git("show", f"{head}:{path}")
+            except subprocess.CalledProcessError:
+                cache[path] = None
+        return cache[path]
+
     bad = []
     for path, lines in added_lines(diff).items():
         if not is_target(path) or not lines:
@@ -310,7 +370,7 @@ def main(argv):
             text = git("show", f"{head}:{path}")
         except subprocess.CalledProcessError:
             continue
-        for lineno, reason in check_file(path, text, lines):
+        for lineno, reason in check_file(path, text, lines, resolve=resolve):
             bad.append(f"{path}:{lineno}: {reason}")
 
     if bad:

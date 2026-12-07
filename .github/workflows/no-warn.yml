@@ -3,8 +3,12 @@
 # Scans the added lines of a diff for workflow and composite-action YAML and fails on:
 #   - `continue-on-error: true` (any case/spacing, including `${{ true }}`);
 #   - `|| true` / `|| :` inside a `run:` step;
-#   - a `mode` / `*_mode` input default or `with:` value set to warn/report/advisory;
-#   - `::warning` inside a `run:` step.
+#   - a `mode` / `*_mode` input default or `with:` value set to warn/report/advisory,
+#     but only in a `# gate-kind: block` file or when the `with:` drives a block
+#     reusable workflow. A `# gate-kind: warn` file may pass warn modes, and
+#     `::warning` annotations are allowed (the warn-ack check reads them).
+# A reusable workflow under `.github/workflows/reusable-*.yml` that is added or
+# changed must carry a `# gate-kind: block|warn` line.
 # A workflow with no pull_request, pull_request_target or merge_group trigger is a
 # monitor and is exempt only when the file carries a `# digest-owner: <SEAT>` line.
 #
