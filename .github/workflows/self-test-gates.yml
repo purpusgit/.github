@@ -95,7 +95,7 @@ jobs:
         with:
           node-version: "22"
       - name: Install deps
-        run: pip install pyyaml jsonschema
+        run: pip install pyyaml jsonschema pytest
       # actionlint parses GitHub's own expression grammar — the one defect class
       # neither `yaml.safe_load` nor `bash -n` can see (notify-host-tip-moved.yml,
       # 2026-08-10: a literal empty `${{ }}` in a run: comment made Actions reject
@@ -183,6 +183,8 @@ jobs:
         run: python3 scripts/test_claude_critic.py
       - name: Run taxo-contract checker self-test (block-scoped 2.2)
         run: python3 taxo-contract/test_checker.py
+      - name: Run no-warn gate self-test (temp git repos, no network)
+        run: python3 -m pytest scripts/test_no_warn_gate.py -q
       - name: Run taxo_lint scan-scope self-test (glob broadening + template scoping)
         run: python3 scripts/test_taxo_lint.py
       - name: Run G-CENTRAL self-test (central UI gates)

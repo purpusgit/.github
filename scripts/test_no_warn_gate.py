@@ -87,10 +87,12 @@ def test_continue_on_error_true_fails():
 
 
 def test_swallowed_failure_in_run_fails():
-    # (b), both spellings.
-    for swallow in ("flaky || true", "flaky || :"):
+    # (b), each spelling named by its OWN diagnostic -- asserting the shared
+    # "|| true" text on a `|| :` fixture would pass on a gate that only knows
+    # the first spelling.
+    for swallow, reason in (("flaky || true", "|| true"), ("flaky || :", "|| :")):
         head = BASE.replace("          echo hi\n", f"          {swallow}\n")
-        assert_hit(head, "|| true")
+        assert_hit(head, reason)
 
 
 def test_advisory_mode_fails():

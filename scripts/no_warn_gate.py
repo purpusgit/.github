@@ -40,8 +40,10 @@ COE_TRUE = re.compile(
         \s*(?:\#.*)?$""",
     re.IGNORECASE | re.VERBOSE,
 )
-# (b) shell failure swallowing, applied to lines inside a run step.
-SWALLOW = re.compile(r"\|\|\s*(?:true\b|:(?=\s|;|$))")
+# (b) shell failure swallowing, applied to lines inside a run step. The capture
+# group keeps the spelling so the diagnostic names the one that was written --
+# asserting on a shared message would not tell `|| :` from `|| true`.
+SWALLOW = re.compile(r"\|\|\s*(true\b|:(?=\s|;|$))")
 # (d) warning annotation, applied to lines inside a run step.
 ANNOTATION = re.compile(r"::warning\b")
 DIGEST_OWNER = re.compile(r"(?m)^[ \t]*#[^\n]*\bdigest-owner:\s*\S+")
@@ -278,8 +280,10 @@ def check_file(path, text, added):
         line = added[lineno]
         if COE_TRUE.match(line):
             found.append((lineno, "continue-on-error: true"))
-        if SWALLOW.search(line) and in_run(lineno):
-            found.append((lineno, "run step swallows a failure with '|| true' or '|| :'"))
+        swallow = SWALLOW.search(line)
+        if swallow and in_run(lineno):
+            spelled = "|| true" if swallow.group(1) == "true" else "|| :"
+            found.append((lineno, f"run step swallows a failure with '{spelled}'"))
         if lineno in mode:
             found.append((lineno, "mode set to warn/report/advisory"))
         if ANNOTATION.search(line) and in_run(lineno):
