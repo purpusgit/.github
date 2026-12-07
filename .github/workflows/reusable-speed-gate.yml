@@ -1,0 +1,57 @@
+name: Reusable — UI Speed Gate (SPEED-1)
+
+# specs architecture/speed/spec-ui-speed-gates.md §4. Founder, 7 Dec 2026: block
+# from day one, no warnings. There is deliberately no report-only mode here.
+
+on:
+  workflow_call:
+    inputs:
+      runner: { type: string, default: orbit-ci-light }
+
+jobs:
+  speed-gate:
+    # RUSH-MODE-1: skipped (reports success) while 'speed-gate' is in the org variable CI_RUSH_SKIP
+    if: ${{ !contains(format(',{0},', vars.CI_RUSH_SKIP), ',speed-gate,') }}
+    runs-on: ${{ inputs.runner }}
+    name: UI speed gate (SPEED-1)
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the PR
+        uses: actions/checkout@v5.1.0
+        with:
+          # Full history so `origin/<base_ref>...HEAD` has a merge base.
+          fetch-depth: 0
+
+      # The gate itself comes from purpusgit/.github main, never from the PR:
+      # a branch cannot weaken the check that inspects it. Caller repos do not
+      # carry tools/speed_gate/, so this checkout is what supplies the script.
+      - name: Fetch the gate script
+        uses: actions/checkout@v5.1.0
+        with:
+          repository: purpusgit/.github
+          ref: main
+          path: .speed-gate-src
+          sparse-checkout: |
+            tools/speed_gate/speed_gate.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: SPEED-1 — no spinners, no Save buttons
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          set -uo pipefail
+          if [ -z "${BASE_REF}" ]; then
+            echo "::error::github.base_ref is empty. SPEED-1 must run on a pull_request (or be given a base ref)."
+            exit 1
+          fi
+          script=".speed-gate-src/tools/speed_gate/speed_gate.py"
+          if [ ! -f "$script" ]; then
+            echo "::error::speed_gate.py was not fetched from purpusgit/.github main; refusing to report green without running the gate."
+            exit 1
+          fi
+          git fetch -q --no-tags origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
+          # Exit 1 on any finding. No warning mode by design (founder, 7 Dec).
+          python3 -I "$script" "origin/${BASE_REF}"
