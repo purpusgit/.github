@@ -216,6 +216,21 @@ BEHAVIOUR = {
         "base": "export const q = `SELECT id FROM taxo.master WHERE is_deleted = 0`;\n",
         "pass": "  AND type = 'org_department'", "fail": "  AND type = 'Org_Department'",
         "expect": "PascalCase taxo.master type string"},
+    # The no-warn gate reads a git diff, so it gets the diff fixture. Its step
+    # resolves the script from the purpusgit/.github checkout and then falls back
+    # to this checkout's `scripts/no_warn_gate.py` (the introducing-PR path);
+    # `prep` plants that copy in the temp repo, so the fallback is what runs and
+    # no harness special-case is needed. BASE_SHA / HEAD_SHA are the step's OWN
+    # env keys -- this harness never forwards a step's `env:` -- so they are
+    # supplied here, pointing at the two branches build_diff_repo creates.
+    "no-warn.yml": {"kind": "diff", "fpath": ".github/workflows/x.yml",
+        "base": "name: ci\non: pull_request\njobs:\n  build:\n"
+                "    runs-on: ubuntu-latest\n    steps:\n      - run: echo ok\n",
+        "pass": "      - run: echo fine",
+        "fail": "        continue-on-error: true",
+        "expect": "continue-on-error: true",
+        "env": {"BASE_SHA": "cwb", "HEAD_SHA": "HEAD"},
+        "prep": "mkdir -p scripts && cp {ROOT}/scripts/no_warn_gate.py scripts/"},
     "reusable-colors-safety-gate.yml":          {"kind": "colors"},
     "reusable-barrel-safety-gate.yml":          {"kind": "barrel"},
     # `also`: this gate has THREE self-contained predicates, not one. Each gets its
@@ -783,8 +798,8 @@ def build_barrel_repo(tmp, fpath, base_content, work_content, origin_ref=True,
     open(full, "w").write(work_content)
     run(*g, "add", "-A"); run(*g, "commit", "-qm", "work")
 
-def _assert_diff(script, label, case, want_zero, tmp, expect=None):
-    code, out = run_predicate(script, tmp)
+def _assert_diff(script, label, case, want_zero, tmp, expect=None, env=None):
+    code, out = run_predicate(script, tmp, env=env)
     if want_zero and code != 0:
         fail(f"{label}: {case} fixture unexpectedly RED (exit {code})\n{out}")
     elif not want_zero and code == 0:
@@ -821,8 +836,18 @@ def behavioural_diff(script, spec, label):
     for case, want_zero in (("pass", True), ("fail", False)):
         with tempfile.TemporaryDirectory() as tmp:
             build_diff_repo(tmp, spec["fpath"], spec["base"], spec[case])
+            prep = spec.get("prep")
+            if prep:
+                p = subprocess.run(["bash", "-c", prep.replace("{ROOT}", ROOT)],
+                                   cwd=tmp, text=True, capture_output=True)
+                if p.returncode != 0:
+                    fail(f"{label}: prep {prep!r} failed on the {case} fixture "
+                         f"(exit {p.returncode}) — cannot assert on the predicate\n"
+                         f"{p.stdout}{p.stderr}")
+                    continue
             _assert_diff(script, label, case, want_zero, tmp,
-                         expect=None if want_zero else spec.get("expect"))
+                         expect=None if want_zero else spec.get("expect"),
+                         env=spec.get("env"))
 
 def behavioural_barrel(runs, label):
     """Barrel removal detection, plus the two cases R1 separates.
@@ -1496,7 +1521,10 @@ def main():
         # with nothing pointing at the fixture. The `step` and `consolidated` kinds are
         # guarded at their own call sites, where the per-fixture env is known.
         if beh and beh["kind"] in ("dir", "diff", "colors", "barrel") and steps:
-            assert_env_forwarded(steps[-1], {}, fn)
+            # `diff` is the one positional kind that forwards `env:` (see
+            # behavioural_diff); the rest run with no fixture env at all.
+            fixture_env = beh.get("env") if beh["kind"] == "diff" else None
+            assert_env_forwarded(steps[-1], fixture_env or {}, fn)
         elif beh and beh["kind"] == "rule84":
             for i in range(min(3, len(steps))):
                 assert_env_forwarded(steps[i], {}, f"{fn}[run#{i+1}]")
