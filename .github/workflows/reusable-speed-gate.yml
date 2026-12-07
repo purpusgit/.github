@@ -1,5 +1,8 @@
 name: Reusable — UI Speed Gate (SPEED-1)
 
+# gate-kind: block
+# digest-owner: IAC-00
+#
 # specs architecture/speed/spec-ui-speed-gates.md §4. Founder, 7 Dec 2026: block
 # from day one, no warnings. There is deliberately no report-only mode here.
 
