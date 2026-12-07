@@ -1,0 +1,57 @@
+# No-warn gate: a PR may not make CI tolerate its own failures.
+#
+# Scans the added lines of a diff for workflow and composite-action YAML and fails on:
+#   - `continue-on-error: true` (any case/spacing, including `${{ true }}`);
+#   - `|| true` / `|| :` inside a `run:` step;
+#   - a `mode` / `*_mode` input default or `with:` value set to warn/report/advisory;
+#   - `::warning` inside a `run:` step.
+# A workflow with no pull_request, pull_request_target or merge_group trigger is a
+# monitor and is exempt only when the file carries a `# digest-owner: <SEAT>` line.
+#
+# Call it from a repo's PR workflow:
+#   no-warn:
+#     uses: purpusgit/.github/.github/workflows/no-warn.yml@main
+name: no-warn-gate
+on:
+  workflow_call:
+    inputs:
+      runner:
+        description: runs-on label for the gate job
+        type: string
+        default: ubuntu-latest
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  no-warn:
+    name: No warn gate
+    runs-on: ${{ inputs.runner || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # A consumer repo has no copy of the gate; run the one on main. (For the
+      # PR that first introduces the gate, main does not have it yet, so fall
+      # back to this checkout's copy.)
+      - name: Fetch the gate script from purpusgit/.github main
+        uses: actions/checkout@v5.1.0
+        with:
+          repository: purpusgit/.github
+          ref: main
+          path: .no-warn-gate-src
+          sparse-checkout: scripts/no_warn_gate.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Reject added warnings-as-success in workflow YAML
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          gate=.no-warn-gate-src/scripts/no_warn_gate.py
+          if [ ! -f "$gate" ]; then
+            gate=scripts/no_warn_gate.py
+          fi
+          python3 -I "$gate" "$BASE_SHA" "$HEAD_SHA"
