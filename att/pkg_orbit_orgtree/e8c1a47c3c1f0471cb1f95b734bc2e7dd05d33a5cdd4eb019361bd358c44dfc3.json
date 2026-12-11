@@ -1,0 +1,22 @@
+{
+ "version": "v1",
+ "merge_tree": "413767a62e5961070460424abd466f22df0595cc",
+ "code_sha256": "e8c1a47c3c1f0471cb1f95b734bc2e7dd05d33a5cdd4eb019361bd358c44dfc3",
+ "sdk": {
+  "framework": "00b0c91f06209d9e4a41f71b7a512d6eb3b9c694",
+  "engine": "42d3d75a56efe1a2e9902f52dc8006099c45d937",
+  "dart": "3.11.5"
+ },
+ "lock_sha256": "35d643219aa1212e12245d6721def1f72a3ef941275242316fcb4700392b386c",
+ "env_sha256": "7d7755a0d1884462c1c12ba37d324bef99247348757aa97fc196e58849a6c4b1",
+ "suite_sha256": "3301243238b570b1c9dc6c7b4a3d866440a5837b882965c51b2d1366e8faaadb",
+ "command": "flutter test --reporter json",
+ "head_sha": "d1bc489ddc3b816146ebeb763f20aaa03be0ccdb",
+ "base_sha": "c4f75bf4a0d2f82aa5a0060405ee029ad3b02d34",
+ "passed": 959,
+ "skipped": 1,
+ "seconds": 187,
+ "files": 84,
+ "wrapper_sha": "76595a4527e924b0c0fecad583f430c1635cb08f2b41657bdcb40f0e0df94924",
+ "key": "3435a3ea37da802ece4ae218a4037466cd2154cee00d9d4a912f8443f68d1233"
+}
