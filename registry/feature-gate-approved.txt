@@ -3,3 +3,5 @@
 # One approved hit per line, tab separated:
 #   <hit id, 16 hex, from the gate's message>  <repo>  <rule>  <symbol>  <https link to the founder's answer>
 # An approved hit is reported as approved and never fails the gate. Remove the line to withdraw the approval.
+d8a8a9945d52de19	service_orbit_analytics	T7	read_visitor_qr_not_live	https://github.com/purpusgit/specs/pull/518#issuecomment-7622932533
+1971cc3b60e070b5	service_orbit_analytics	T7	read_walk_in_not_live	https://github.com/purpusgit/specs/pull/518#issuecomment-7622932533
