@@ -66,4 +66,24 @@ out=$(cd "$tmp/w.lowdisk" && env PATH="$tmp:$PATH" FAKE=pass FAKE_DF_KB=5242880 
 [ "$rc" -eq 0 ] && echo "ok   exactly 5 GB free passes" || { echo "FAIL 5 GB boundary: rc=$rc out=$out"; fail=1; }
 # the default threshold is 5 GB
 grep -q 'FLUTTER_TEST_MIN_FREE_GB:-5' "$tmp/step.sh" && echo "ok   default threshold is 5 GB" || { echo "FAIL default threshold"; fail=1; }
+# SERIAL-HEAVY-1: matching web-visual width files leave the main call and run after it with --concurrency=1
+cat > "$tmp/flutter-log" <<'F'
+#!/usr/bin/env bash
+echo "CALL $*" >> "$CALLS"; case "$*" in *concurrency=1*) [ "${FAKE_SERIAL:-pass}" = fail ] && exit 1 ;; esac; exit 0
+F
+chmod +x "$tmp/flutter-log"; mkdir -p "$tmp/bin2"; cp "$tmp/df" "$tmp/bin2/df"; cp "$tmp/flutter-log" "$tmp/bin2/flutter"
+d="$tmp/w.serial"; mkdir -p "$d/test/UI/web_visual" "$d/test/unit"
+: > "$d/test/unit/a_test.dart"; : > "$d/test/UI/web_visual/one_gutter_test.dart"; : > "$d/test/UI/web_visual/web_width_1_test.dart"; : > "$d/test/UI/web_visual/web_width_2_test.dart"
+rm -f "$d/calls"; out=$(cd "$d" && env PATH="$tmp/bin2:$PATH" CALLS="$d/calls" RUNNER_NAME=r bash "$tmp/step.sh" 2>&1); rc=$?
+c1=$(sed -n 1p "$d/calls"); c2=$(sed -n 2p "$d/calls")
+[ "$rc" -eq 0 ] && [ "$(wc -l < "$d/calls")" -eq 2 ] && ! grep -q web_width <<<"$c1" && grep -q one_gutter_test <<<"$c1" && grep -q a_test <<<"$c1" \
+  && grep -q -- '--concurrency=1' <<<"$c2" && grep -q web_width_1_test <<<"$c2" && grep -q web_width_2_test <<<"$c2" \
+  && echo "ok   SERIAL-HEAVY-1: width files run after the rest, one at a time" || { echo "FAIL serial split: rc=$rc calls=$(cat "$d/calls") out=$out"; fail=1; }
+rm -f "$d/calls"; out=$(cd "$d" && env PATH="$tmp/bin2:$PATH" CALLS="$d/calls" FAKE_SERIAL=fail RUNNER_NAME=r bash "$tmp/step.sh" 2>&1); rc=$?
+[ "$rc" -eq 1 ] && echo "ok   SERIAL-HEAVY-1: a failing serial pass is red" || { echo "FAIL serial red: rc=$rc"; fail=1; }
+rm -f "$d/calls"; out=$(cd "$d" && env PATH="$tmp/bin2:$PATH" CALLS="$d/calls" FLUTTER_TEST_SERIAL_GLOB= RUNNER_NAME=r bash "$tmp/step.sh" 2>&1); rc=$?
+[ "$rc" -eq 0 ] && [ "$(wc -l < "$d/calls")" -eq 1 ] && ! grep -q concurrency "$d/calls" && echo "ok   SERIAL-HEAVY-1: FLUTTER_TEST_SERIAL_GLOB= is the old single call (rollback)" || { echo "FAIL serial rollback: rc=$rc calls=$(cat "$d/calls")"; fail=1; }
+d2="$tmp/w.noheavy"; mkdir -p "$d2/test"; : > "$d2/test/a_test.dart"; rm -f "$d2/calls"
+out=$(cd "$d2" && env PATH="$tmp/bin2:$PATH" CALLS="$d2/calls" RUNNER_NAME=r bash "$tmp/step.sh" 2>&1); rc=$?
+[ "$rc" -eq 0 ] && [ "$(cat "$d2/calls")" = "CALL test --no-pub --reporter compact" ] && echo "ok   SERIAL-HEAVY-1: a repo with no width file runs exactly as before" || { echo "FAIL no-heavy: calls=$(cat "$d2/calls")"; fail=1; }
 exit $fail
