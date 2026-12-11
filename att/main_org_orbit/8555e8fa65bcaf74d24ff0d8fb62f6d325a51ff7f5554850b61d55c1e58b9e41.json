@@ -11,11 +11,11 @@
  "env_sha256": "7d7755a0d1884462c1c12ba37d324bef99247348757aa97fc196e58849a6c4b1",
  "suite_sha256": "fd5df693c1a6e434e6d40caeb4b24e231d9a80d97f41904b50eb9d8618e9330b",
  "command": "flutter test --reporter json",
- "head_sha": "68fa57911c0d78a96c3713c2aad1f89fdda43062",
+ "head_sha": "cd31b0a099794f9da963ac88edbc603d7373df78",
  "base_sha": "27a0406284c74fc4b4afd47ac4d37e0347bce20a",
  "passed": 477,
  "skipped": 0,
- "seconds": 79,
+ "seconds": 75,
  "files": 60,
  "wrapper_sha": "76595a4527e924b0c0fecad583f430c1635cb08f2b41657bdcb40f0e0df94924",
  "key": "5c6d18016f56cd57dcce89ca9fbaabbe015235bf1de543626a056c5b71659848"
