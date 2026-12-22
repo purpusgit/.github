@@ -146,9 +146,9 @@ runs:
           sleep "$tick"
           if [ $(( $(date +%s) - $(stat -c %Y "$log") )) -ge "$idle_s" ] && kill -0 "$tpg" 2>/dev/null; then
             hung=1
-            kill -TERM -- "-$tpg" 2>/dev/null || true
+            if ! kill -TERM -- "-$tpg" 2>/dev/null; then :; fi   # already gone is fine
             for _ in $(seq 1 "$kill_s"); do kill -0 "$tpg" 2>/dev/null || break; sleep 1; done
-            kill -KILL -- "-$tpg" 2>/dev/null || true
+            if ! kill -KILL -- "-$tpg" 2>/dev/null; then :; fi
             break
           fi
         done
