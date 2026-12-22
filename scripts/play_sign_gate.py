@@ -6,7 +6,7 @@ sign-in client (google-services.json, oauth_client type 1) must carry Play's SHA
 registered only the upload key and Google sign-in failed on every Play install
 (RCA: specs infra-e2e/current-plan/rca-2026-12-23-play-signing-fingerprint.md).
 
-  upload  --package P --version-code N --google-services F   G-SIGN-1, after a Play upload: Play's cert for that
+  upload  --package P [--version-code N] --google-services F  (no N: the newest bundle)   G-SIGN-1, after a Play upload: Play's cert for that
                                                              version must be registered for P in F. Refuses.
   config  --google-services F [F ...]                        G-SIGN-2, on a google-services.json change: every
                                                              Android client must list Play's SHA-1 for its package
@@ -156,13 +156,19 @@ def main(argv=None):
     play = Play(os.environ["PLAY_SA_FILE"])
     lines, ok = [], True
     if a.mode == "upload":
-        if not a.package or not a.version_code:
-            ap.error("upload needs --package and --version-code")
+        if not a.package:
+            ap.error("upload needs --package")
         if a.package not in reg:
             ok, lines = False, [f"FAIL {a.package}: no Android client for it in {' '.join(a.google_services)}"]
         else:
-            good, line = verdict(a.package, play.signing_cert(a.package, a.version_code), reg[a.package])
-            ok, lines = good, [line]
+            # No --version-code: the newest bundle, which right after an upload is the one just uploaded. Unlike
+            # config mode, no bundle here is a failure: the step runs only after an upload.
+            vc = a.version_code or play.newest_bundle(a.package)
+            if vc is None:
+                ok, lines = False, [f"FAIL {a.package}: no bundle on Play after the upload"]
+            else:
+                good, line = verdict(a.package, play.signing_cert(a.package, vc), reg[a.package])
+                ok, lines = good, [line]
     else:
         for pkg in sorted(reg):
             good, line = verdict(pkg, play_state(play, pkg), reg[pkg])

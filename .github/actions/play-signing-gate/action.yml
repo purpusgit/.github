@@ -22,7 +22,7 @@ inputs:
     description: Play package (mode upload)
     default: ''
   version_code:
-    description: versionCode just uploaded (mode upload)
+    description: versionCode just uploaded (mode upload; blank = the newest bundle on Play)
     default: ''
   google_services:
     description: google-services.json paths in the caller's checkout, space separated
@@ -59,7 +59,7 @@ runs:
         set -euo pipefail
         read -r -a files <<< "$GS"
         args=("$MODE" --google-services "${files[@]}")
-        if [ "$MODE" = upload ]; then args+=(--package "$PKG" --version-code "$VC"); fi
+        if [ "$MODE" = upload ]; then args+=(--package "$PKG"); if [ -n "$VC" ]; then args+=(--version-code "$VC"); fi; fi
         python3 "$GITHUB_ACTION_PATH/../../../scripts/play_sign_gate.py" "${args[@]}"
     - name: Remove key
       if: always()
