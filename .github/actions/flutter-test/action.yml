@@ -125,23 +125,39 @@ runs:
         fi
 
         # A hung `flutter test` (a flutter_tester that never reports) sat for over an hour on self-hosted runners and
-        # blocked merges. A composite step cannot take `timeout-minutes`, so the call is wrapped: 30 minutes, then
-        # TERM, then KILL after another 60 s. Exit 124 (timed out) and 137 (had to be killed) are a hang and are red
-        # with a message that names the runner; any other exit code is flutter's own and passes through unchanged,
-        # so a failing test is still a failing test. `timeout` signals the whole process group, which takes the
-        # flutter_tester children with it. FLUTTER_TEST_TIMEOUT / FLUTTER_TEST_KILL_AFTER exist for the self-test.
-        limit="${FLUTTER_TEST_TIMEOUT:-30m}"
-        rc=0
+        # blocked merges, so the call is watched. It is stopped only when it is stuck: no new output (the compact
+        # reporter writes a line for every test) for FLUTTER_TEST_IDLE, 10 minutes by default; then TERM, then KILL
+        # after FLUTTER_TEST_KILL_AFTER (60 s). A slow run that keeps passing tests is never stopped, however long it
+        # takes (founder: no job fails for being slow; A2-IAC-00, 22 Dec 2026, replacing the 30-minute total limit that
+        # stopped client core's 17,600-test suite on the slower runners with no failure). A stuck run is red with a
+        # message that names the runner; any other exit code is flutter's own and passes through unchanged, so a
+        # failing test is still a failing test. The job's own timeout-minutes stays the outer limit.
+        to_s() { case "$1" in *m) echo $(( ${1%m} * 60 )) ;; *s) echo "${1%s}" ;; *) echo "$1" ;; esac; }
+        idle="${FLUTTER_TEST_IDLE:-10m}"; idle_s=$(to_s "$idle"); kill_s=$(to_s "${FLUTTER_TEST_KILL_AFTER:-60s}")
+        tick=5; [ "$idle_s" -lt 10 ] && tick=1
+        log="$(mktemp "${RUNNER_TEMP:-/tmp}/flutter-test.XXXXXX")"
+        rc=0; hung=0
         # The call runs in its own process group (setsid), and after it returns any process still in that group is
-        # KILLed. `timeout` alone does not reach a grandchild everywhere: on GitHub-hosted ubuntu-latest a TERM-ignoring
-        # child's grandchild survived the KILL and held the step for 300 s (IAC-B01, 22 Nov 2026, .github#150).
-        setsid timeout --kill-after="${FLUTTER_TEST_KILL_AFTER:-60s}" "$limit" flutter test --no-pub --reporter compact $args &
+        # KILLed. A TERM alone does not reach a grandchild everywhere: on GitHub-hosted ubuntu-latest a TERM-ignoring
+        # child's grandchild survived and held the step for 300 s (IAC-B01, 22 Nov 2026, .github#150).
+        setsid flutter test --no-pub --reporter compact $args > >(tee -a "$log") 2>&1 &
         tpg=$!
+        while kill -0 "$tpg" 2>/dev/null; do
+          sleep "$tick"
+          if [ $(( $(date +%s) - $(stat -c %Y "$log") )) -ge "$idle_s" ] && kill -0 "$tpg" 2>/dev/null; then
+            hung=1
+            kill -TERM -- "-$tpg" 2>/dev/null || true
+            for _ in $(seq 1 "$kill_s"); do kill -0 "$tpg" 2>/dev/null || break; sleep 1; done
+            kill -KILL -- "-$tpg" 2>/dev/null || true
+            break
+          fi
+        done
         wait "$tpg" || rc=$?
         kill -KILL -- "-$tpg" 2>/dev/null || true
-        if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
-          case "$limit" in *m) shown="${limit%m} min" ;; *) shown="$limit" ;; esac
-          echo "::error title=flutter test hung::no result after ${shown} (runner ${RUNNER_NAME:-unknown})"
+        rm -f "$log"
+        if [ "$hung" -eq 1 ]; then
+          case "$idle" in *m) shown="${idle%m} min" ;; *) shown="$idle" ;; esac
+          echo "::error title=flutter test hung::no new test result for ${shown} (runner ${RUNNER_NAME:-unknown})"
           exit 1
         fi
         exit "$rc"
