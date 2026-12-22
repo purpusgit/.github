@@ -1,0 +1,67 @@
+name: Play signing gate (G-SIGN-1, G-SIGN-2)
+description: >-
+  Refuses when the key Google Play signs an app with is not a registered Android sign-in client, so Google
+  sign-in would fail on every Play install (RCA specs infra-e2e/current-plan/rca-2026-12-23-play-signing-fingerprint.md).
+  mode upload (G-SIGN-1): after a Play upload, Play's certificate for that versionCode must be registered for the
+  package. mode config (G-SIGN-2): on a google-services.json change, every Android client must list Play's SHA-1 for
+  its package (no bundle yet = pending). Read only on Play; prints public certificate hashes only.
+
+  Use (after upload_to_play_store, in the same job):
+    - uses: purpusgit/.github/.github/actions/play-signing-gate@main
+      with:
+        mode: upload
+        package: com.orgorbit.japaqa
+        version_code: ${{ steps.build.outputs.version_code }}
+        google_services: android/app/src/japa_qa/google-services.json
+        play_service_account_b64: ${{ secrets.PLAYSTORE_KEY }}
+inputs:
+  mode:
+    description: upload (G-SIGN-1) or config (G-SIGN-2)
+    required: true
+  package:
+    description: Play package (mode upload)
+    default: ''
+  version_code:
+    description: versionCode just uploaded (mode upload)
+    default: ''
+  google_services:
+    description: google-services.json paths in the caller's checkout, space separated
+    required: true
+  play_service_account_b64:
+    description: the Play service account JSON, base64 (the PLAYSTORE_KEY secret)
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Install pinned dependencies
+      shell: bash
+      run: python3 -m pip install -q --disable-pip-version-check androguard==4.1.2 cryptography==43.0.3
+    - name: Write Play service account (umask 077, never printed)
+      shell: bash
+      env:
+        PLAY_KEY: ${{ inputs.play_service_account_b64 }}
+      run: |
+        set -euo pipefail
+        umask 077
+        printf '%s' "$PLAY_KEY" | base64 -d > "$RUNNER_TEMP/g-sign-sa.json"
+    - name: G-SIGN (${{ inputs.mode }})
+      shell: bash
+      env:
+        PLAY_SA_FILE: ${{ runner.temp }}/g-sign-sa.json
+        MODE: ${{ inputs.mode }}
+        PKG: ${{ inputs.package }}
+        VC: ${{ inputs.version_code }}
+        GS: ${{ inputs.google_services }}
+      run: |
+        set -euo pipefail
+        read -r -a files <<< "$GS"
+        args=("$MODE" --google-services "${files[@]}")
+        if [ "$MODE" = upload ]; then args+=(--package "$PKG" --version-code "$VC"); fi
+        python3 "$GITHUB_ACTION_PATH/../../../scripts/play_sign_gate.py" "${args[@]}"
+    - name: Remove key
+      if: always()
+      shell: bash
+      run: rm -f "$RUNNER_TEMP/g-sign-sa.json"
