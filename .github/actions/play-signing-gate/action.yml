@@ -11,9 +11,9 @@ description: >-
       with:
         mode: upload
         package: com.orgorbit.japaqa
-        version_code: ${{ steps.build.outputs.version_code }}
+        version_code: <the versionCode the lane uploaded>
         google_services: android/app/src/japa_qa/google-services.json
-        play_service_account_b64: ${{ secrets.PLAYSTORE_KEY }}
+        play_service_account_b64: <the PLAYSTORE_KEY secret>
 inputs:
   mode:
     description: upload (G-SIGN-1) or config (G-SIGN-2)
