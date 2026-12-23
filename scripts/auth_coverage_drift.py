@@ -35,8 +35,7 @@ Org_AuthCoverage_Ruleset_ByProperty.md. That gap is flagged in every report,
 never silently passed.
 
 Read-only against every repo. The only writes are to one tracking issue on
-purpusgit/lanes (issues:write, that repo only) -- least privilege, the same
-two-token pattern as pushed_but_not_landed_surfacer.py.
+purpusgit/lanes (issues:write, that repo only) -- least privilege.
 """
 import base64
 import json
