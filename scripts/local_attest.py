@@ -153,7 +153,11 @@ def session(base):
     work = tempfile.mkdtemp(prefix="local-attest-")
     sh(["git", "worktree", "add", "-q", "--detach", work, head], cwd=root)
     try:
-        sh(["flutter", "pub", "get"], cwd=work)
+        # A package's example/ app is resolved by `flutter pub get` too, and can fail version solving on its own
+        # (pkg_orbit_binder: orbit_japa pins path 1.9.0, flutter_localizations needs 1.9.1). CI resolves those repos
+        # with --no-example (binder flutter_test.yml), and the root lock is the same either way (deals-04, specs#1995).
+        pub = ["flutter", "pub", "get"] + (["--no-example"] if os.path.isfile(os.path.join(work, "example", "pubspec.yaml")) else [])
+        sh(pub, cwd=work)
         f = fields(work, tree)
         os.makedirs(STATE_DIR, exist_ok=True)
         fenv = fixed_env(work)
