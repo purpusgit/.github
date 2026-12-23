@@ -9,8 +9,7 @@ name: Auth-coverage drift detector
 #
 # ONE workflow, not one per repo: both questions this answers ("is a reporter
 # present", "is the context required") are the ABSENCE of a thing, which only a
-# poll can see -- a poll needs no home inside the repo it polls. Same reasoning
-# as pushed-but-not-landed-surfacer.yml.
+# poll can see -- a poll needs no home inside the repo it polls.
 #
 # NEVER BLOCKING. schedule + workflow_dispatch only -- no pull_request, no push,
 # no status check published, no branch protection touched. Reads across the org
@@ -18,8 +17,8 @@ name: Auth-coverage drift detector
 
 on:
   schedule:
-    # 03:30 UTC daily -- after .github's nightly taxo lint (02:17) and the
-    # pushed-but-not-landed surfacer (03:10), before the working day.
+    # 03:30 UTC daily -- after .github's nightly taxo lint (02:17), before
+    # the working day.
     - cron: "30 3 * * *"
   workflow_dispatch: {}
 
