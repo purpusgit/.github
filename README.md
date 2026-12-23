@@ -44,6 +44,11 @@ Two properties worth knowing before you add a gate here:
   pushing a broken predicate to a real gate on `main` — consumers resolve `@main`,
   so that is an org-wide outage, not a local test.
 
+## Every PR gets a run
+
+Every PR here starts `no-warn-gate` and `ux-wireframe-link` (both `pull_request`, no path filter). A PR that
+shows no check run has not been tested: don't merge it, find out why no run started (spec-git-gate-audit P0).
+
 ## Docs
 
 - `docs/rules-to-gates-rollout.md` — gate inventory, scan scopes, caller coverage
