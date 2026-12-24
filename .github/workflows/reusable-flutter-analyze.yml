@@ -219,7 +219,7 @@ jobs:
           # SDK cache and the pub cache (action.yaml runs two cache steps behind this one
           # input, and a composite action collapses both post steps into one line).
           #
-          # On orbit-ci neither earns its keep. setup.sh stats
+          # On our runners neither earns its keep. setup.sh stats
           # $RUNNER_TOOL_CACHE/flutter/<channel>-<version>-<arch> before downloading, and
           # that path persists — 2.5 GB present on all four runners, untouched by the
           # job-completed hook, runners not registered --ephemeral. ~/.pub-cache persists
@@ -232,11 +232,13 @@ jobs:
           #
           # Measured on orbit-ci-2: restore 3s, post-step save 54s.
           #
-          # DENY-LIST, not an allow-list. An `== 'ubuntu-latest'` test would silently
-          # disable caching for a caller on ubuntu-24.04, macos-latest or a larger
-          # runner — an ephemeral VM re-downloading 2.5 GB per job with no error.
+          # Keyed on GitHub's own runner context, not on our labels (rev 2, 24 Dec): the
+          # old `inputs.runner != 'orbit-ci'` still cached on orbit-ci-light, orbit-ci-heavy,
+          # box-i9 and box-release. GitHub's hosted runners (ubuntu-*, macos-*, larger
+          # runners) are thrown away after the job and keep caching; every self-hosted
+          # label, today's and tomorrow's, skips it with no edit here.
           # Spec: purpusgit/specs ci-git/stop-paying-the-actions-cache-tax-on-self-hosted-runners.md
-          cache: ${{ inputs.runner != 'orbit-ci' }}
+          cache: ${{ runner.environment == 'github-hosted' }}
       - run: dart pub get --no-example
       # The three analyze predicates (dependency upper-bound, pre-release allowlist, analyze lib/)
       # live in ONE place: .github/actions/flutter-analyze, also used by the repos' test jobs (ci-trim item 4).
