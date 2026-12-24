@@ -144,6 +144,13 @@ ts = [ln for ln in err.splitlines() if "TENANT SCOPE" in ln]
 if code != 0 or ts:
     fails.append(f"pass_tenant_scope should be clean; exit={code}\n{err}")
 
+# 11. fail_tenant_scope_site: a per-file exemption counts. A third read in the exempt file
+#     makes all three red, and another file's read of the same table is not covered.
+code, err = run("fail_tenant_scope_site")
+ts = [ln for ln in err.splitlines() if "TENANT SCOPE" in ln]
+if code == 0 or sum("site.sql.ts" in ln for ln in ts) != 3 or sum("other.sql.ts" in ln for ln in ts) != 1:
+    fails.append(f"fail_tenant_scope_site: expected 3 reds in site.sql.ts and 1 in other.sql.ts; exit={code}\n{err}")
+
 if fails:
     print("checker self-test RED:")
     for f in fails:

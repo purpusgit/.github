@@ -205,11 +205,14 @@
     },
     "tenant_scope_exempt": {
       "type": "object",
+      "propertyNames": {
+        "pattern": "^([a-z0-9_]+|src/[^#]+#[a-z0-9_]+#[1-9][0-9]*)$"
+      },
       "additionalProperties": {
         "type": "string",
         "minLength": 1
       },
-      "description": "tenant table name -> one-line reason it may be read or written without an organization_idfr predicate (rule 2.7, N2). Default-deny; every addition is reviewed."
+      "description": "tenant table name -> one-line reason it may be read or written without an organization_idfr predicate (rule 2.7, N2). For a table that does hold the column: <file path>#<table>#<n> -> reason, covering up to n statements in that file. Default-deny; every addition is reviewed."
     }
   }
 }

@@ -320,5 +320,10 @@
   "is_active_exempt": {
     "src/api-admin/**": "admin CRUD reads intentionally surface inactive/deleted taxo rows for admin visibility -- established repo convention (matches existing canonical-read-pattern memory: normal reads add is_active=1, admin reads omit it). Verified against all 47 rule-2.6 src/api-admin/** findings on service_orbit_orgs@sandbox (cities, states, legal entity types, influencer hierarchy, member titles, department, goal/mission category admin, etc.) -- every one is admin CRUD, none is a normal-user-facing read misfiled under api-admin."
   },
-  "tenant_scope_exempt": {}
+  "tenant_scope_exempt": {
+    "src/api/org-tree-module/org_subtree_members/org_subtree_members.sql.ts#org_member_tree#2": "The recursive walk follows parent links that cross organisations on purpose (a federated tree); its caller filters the final set to the caller's organisation (baseQuery).",
+    "src/api/org-tree-module/org_tree_children/org_tree_children.sql.ts#org_member_tree#2": "everyLevelInScope takes its filter from buildTenancyPredicate and treeOrgPin in the same statement; resolveTreeKey finds which organisation a tree link's key belongs to, so it can't know it yet, and returns only that.",
+    "src/api/organization-onboarding-questions/organization-onboarding-questions.sql.ts#org_user_type#1": "getOnboardingQuestionsV2 reads the organisation from the user type a person is joining as; the admin path then refuses a type of another organisation.",
+    "src/api/organization/organization.sql.ts#org_member#1": "founderDetailSQL counts how many organisations the founder belongs to, so it spans organisations; it returns only the number."
+  }
 }
