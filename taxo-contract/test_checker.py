@@ -3,6 +3,7 @@
 
 Also guards: rule 2.6 (missing is_active = 1, 2026-08-13) and its clause-scoping
 (is_active on a neighbouring join must not bleed onto a different one, 2026-08-13).
+Also guards rule 2.7 (N2, tenant scope, 2026-12-24): planted reds caught, scoped shapes clean.
 Guards the 2026-07-31 fix: two adjacent taxo.master queries at different levels in
 one file must be judged independently — a wrong level in query A must not mask or
 mis-attribute to query B, and vice versa. Run in CI (self-test-gates.yml). Exits 1
@@ -123,6 +124,25 @@ if code == 0:
     fails.append("fail_annotation_wrong_level not caught (exit 0)")
 if len(va8) != 1:
     fails.append(f"fail_annotation_wrong_level: expected one WRONG LEVEL vs annotation finding; got:\n{chr(10).join(va8)}")
+
+# 9. fail_tenant_scope (rule 2.7, N2): four statements on shared tenant tables with no
+#    organization_idfr predicate -> exactly four TENANT SCOPE reds, one per table. D
+#    carries organization_idfr only in its SELECT list, which is not a filter.
+code, err = run("fail_tenant_scope")
+ts = [ln for ln in err.splitlines() if "TENANT SCOPE" in ln]
+if code == 0:
+    fails.append("fail_tenant_scope not caught (exit 0)")
+want = ["org_member", "org_member_request", "org_campaign", "org_project"]
+if len(ts) != 4 or any(not any(f".{t} " in ln for ln in ts) for t in want):
+    fails.append(f"fail_tenant_scope: expected one TENANT SCOPE red on each of {want}; got:\n{chr(10).join(ts)}")
+
+# 10. pass_tenant_scope: the same shapes scoped (both predicate orders, IN, a parent
+#     join, a nested template), exempt by name, an INSERT and a non-tenant schema ->
+#     green. This is the fixture's removal: the planted reds gone, the gate passes.
+code, err = run("pass_tenant_scope")
+ts = [ln for ln in err.splitlines() if "TENANT SCOPE" in ln]
+if code != 0 or ts:
+    fails.append(f"pass_tenant_scope should be clean; exit={code}\n{err}")
 
 if fails:
     print("checker self-test RED:")

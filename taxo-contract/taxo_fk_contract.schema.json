@@ -202,6 +202,14 @@
         "type": "string"
       },
       "description": "relative file path -> reason this file's admin read paths may omit is_active = 1"
+    },
+    "tenant_scope_exempt": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "minLength": 1
+      },
+      "description": "tenant table name -> one-line reason it may be read or written without an organization_idfr predicate (rule 2.7, N2). Default-deny; every addition is reviewed."
     }
   }
 }

@@ -319,5 +319,6 @@
   "needs_founder_decision": [],
   "is_active_exempt": {
     "src/api-admin/**": "admin CRUD reads intentionally surface inactive/deleted taxo rows for admin visibility -- established repo convention (matches existing canonical-read-pattern memory: normal reads add is_active=1, admin reads omit it). Verified against all 47 rule-2.6 src/api-admin/** findings on service_orbit_orgs@sandbox (cities, states, legal entity types, influencer hierarchy, member titles, department, goal/mission category admin, etc.) -- every one is admin CRUD, none is a normal-user-facing read misfiled under api-admin."
-  }
+  },
+  "tenant_scope_exempt": {}
 }
