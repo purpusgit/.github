@@ -35,6 +35,17 @@
   literal could be misattributed to a different column with no level literal of
   its own. Added _clause_bounds() to narrow resolution to the single JOIN...ON
   clause containing the type literal.
+2026-12-24 addition (N2, specs ci-git/spec-taxo-idspace-and-tenant-scope-gates.md rev 2):
+  * Rule 2.7 -- tenant scope. A SELECT, UPDATE or DELETE inside a template literal
+    whose FROM or UPDATE target is `${<var>}.<table>` or `org_n.<table>`, and which
+    never uses organization_idfr as a predicate (`= ...`, `IN (...)`, `<=>`, or on
+    the right of `=`), is RED: on a shared tenant schema it can show one
+    organisation's rows to another. Default-deny: a table is exempt only by name
+    on the contract's tenant_scope_exempt list, with a one-line reason. A join
+    constrained by a parent that filtered organization_idfr in the same statement
+    passes (the predicate is anywhere in the statement). INSERT is not judged.
+    Rolled out advisory first; blocking only once its hit list is empty or every
+    row carries a reason.
 """
 import argparse
 import fnmatch
@@ -62,6 +73,16 @@ DIM_LIT_RE   = re.compile(r"dimension\s*=\s*'([^']+)'", re.IGNORECASE)
 IS_ACTIVE_RE = re.compile(r"is_active\s*=\s*(?:1\b|TRUE\b)", re.IGNORECASE)
 
 RED, YELLOW = "RED", "YELLOW"
+
+# Rule 2.7 (N2, tenant scope).
+TENANT_TGT_RE = re.compile(
+    r"\b(?:DELETE\s+FROM|FROM|UPDATE)\s+(\$\{\s*[A-Za-z_$][\w$.]*\s*\}|org_n)\.`?([A-Za-z_][\w]*)",
+    re.IGNORECASE)
+TENANT_STMT_RE = re.compile(r"^\s*(?:--[^\n]*\n\s*|/\*.*?\*/\s*)*(SELECT|UPDATE|DELETE|WITH)\b",
+                            re.IGNORECASE | re.DOTALL)
+ORG_PRED_RE = re.compile(
+    r"\borganization_idfr`?\s*(?:=|<=>|IN\b)|(?:=|<=>)\s*(?:[\w`]+\.)?`?organization_idfr\b",
+    re.IGNORECASE)
 
 
 def load_and_validate_contract(contract_path, schema_path):
@@ -261,6 +282,90 @@ def scan_file(path, rel, text, contract, findings):
                                      f"junction '{tbl}' dimension='{dim}' not in dimension_to_type_map (v1 grep-advisory)"))
 
 
+def _template_literals(text):
+    """(start, end) of every JS template literal's body, nested ones included.
+    A small lexer: it skips '..' and ".." strings and // and /* */ comments in
+    code, and tracks ${ ... } depth so a nested template inside an expression
+    doesn't end its parent."""
+    out, i, n = [], 0, len(text)
+    stack = []  # entries: ['tpl', start] or ['expr', brace_depth]
+    while i < n:
+        c = text[i]
+        top = stack[-1] if stack else None
+        if top is not None and top[0] == "tpl":
+            if c == "\\":
+                i += 2
+                continue
+            if c == "`":
+                out.append((top[1], i))
+                stack.pop()
+                i += 1
+                continue
+            if c == "$" and text.startswith("${", i):
+                stack.append(["expr", 0])
+                i += 2
+                continue
+            i += 1
+            continue
+        # code (top level or inside ${ ... })
+        if c in "'\"":
+            j = i + 1
+            while j < n and text[j] != c and text[j] != "\n":
+                j += 2 if text[j] == "\\" else 1
+            i = j + 1
+            continue
+        if text.startswith("//", i):
+            j = text.find("\n", i)
+            i = n if j < 0 else j + 1
+            continue
+        if text.startswith("/*", i):
+            j = text.find("*/", i + 2)
+            i = n if j < 0 else j + 2
+            continue
+        if c == "`":
+            stack.append(["tpl", i + 1])
+            i += 1
+            continue
+        if top is not None and top[0] == "expr":
+            if c == "{":
+                top[1] += 1
+            elif c == "}":
+                if top[1] == 0:
+                    stack.pop()
+                else:
+                    top[1] -= 1
+        i += 1
+    return out
+
+
+def scan_tenant_scope(rel, text, contract, findings):
+    """Rule 2.7 (N2): a statement on a shared tenant table must filter organization_idfr."""
+    exempt = {k.lower() for k in contract.get("tenant_scope_exempt", {})}
+    seen = set()
+    for lo, hi in _template_literals(text):
+        body = text[lo:hi]
+        pos = 0
+        for stmt in body.split(";"):
+            start = lo + pos
+            pos += len(stmt) + 1
+            if not TENANT_STMT_RE.match(stmt):
+                continue
+            if ORG_PRED_RE.search(stmt):
+                continue
+            for m in TENANT_TGT_RE.finditer(stmt):
+                table = m.group(2)
+                if table.lower() in exempt:
+                    continue
+                line = _line_of(text, start + m.start())
+                key = (line, table)
+                if key in seen:
+                    continue
+                seen.add(key)
+                findings.append((RED, "2.7", rel, line,
+                                 f"{m.group(1)}.{table} read or written with no organization_idfr predicate "
+                                 f"(TENANT SCOPE); filter it, or add the table to tenant_scope_exempt with a reason"))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--contract", required=True)
@@ -299,6 +404,7 @@ def main():
                 findings.append((RED, "io", rel, 0, f"cannot read: {e}"))
                 continue
             scan_file(path, rel, text, contract, findings)
+            scan_tenant_scope(rel, text, contract, findings)
 
     reds = [f for f in findings if f[0] == RED]
     yellows = [f for f in findings if f[0] == YELLOW]

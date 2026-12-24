@@ -42,5 +42,8 @@
   "not_in_taxo_master": {},
   "is_active_exempt": {
     "src/api-admin/**": "test glob exemption"
+  },
+  "tenant_scope_exempt": {
+    "fixture_exempt_table": "fixture: exempt by name"
   }
 }
