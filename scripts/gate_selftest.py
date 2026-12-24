@@ -432,6 +432,10 @@ BEHAVIOUR = {
     "reusable-google-client-gate.yml": {"kind": None, "reason": "GOOGLE-CLIENT-1 live gate: logic in scripts/google_client_live_gate.py, tested by its --demo (separate step); the workflow only checks out and calls it"},
     "reusable-gutter-gate.yml": {"kind": None, "reason": "gutter gate: logic in scripts/gutter_gate.py, tested by scripts/test_gutter_gate.py (separate step); the workflow only checks out and calls it"},
     "reusable-declaration-gate.yml": {"kind": None, "reason": "declaration gate: logic in scripts/declaration_gate.py, tested by scripts/test_declaration_gate.py (separate step); the workflow only checks out and calls it"},
+    # SPEED-1 G1/G2 (specs offline-first/spec-ui-speed-gates.md section 4): the workflow only fetches
+    # tools/speed_gate/speed_gate.py and the coding-rules closed list, then runs the script, so there is no
+    # `run:` predicate to extract. Tested end to end by tools/speed_gate/test_speed_gate.py (separate step).
+    "reusable-speed-gate.yml": {"kind": None, "reason": "SPEED-1 G1/G2 logic in tools/speed_gate/speed_gate.py, tested by tools/speed_gate/test_speed_gate.py (separate step); the workflow only fetches the script and the closed list and calls it"},
     # ux-wireframe-link (CALM-1 spec 3.3): reads the PR's files, the base manifest and the specs ledger from the API, so there is no `run:`
     # predicate to extract. Logic and fixtures: scripts/wireframe_link.py, tested by scripts/test_wireframe_link.py (separate step).
     "reusable-ux-wireframe-link.yml": {"kind": None, "reason": "ux-wireframe-link: logic in scripts/wireframe_link.py, tested by scripts/test_wireframe_link.py (separate step); the workflow only fetches the script and calls it"},
