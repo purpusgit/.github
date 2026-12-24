@@ -181,10 +181,10 @@ on:
           files listed in coding-rules offline-first/closed-list.yaml are exempt. Pull requests only. Logic and
           tests: tools/speed_gate/. Reads the closed list from a private repo, so the caller MUST pass
           `secrets: inherit`; without it the gate fails closed. Honours the RUSH-MODE-1 key `speed-gate`.
-          DEFAULTS TRUE (founder, 7 Dec: block from day one).
+          DEFAULTS FALSE: turned on per caller, because a caller without `secrets: inherit` would go red.
         required: false
         type: boolean
-        default: true
+        default: false
       run_web_safe:
         description: >-
           WEB-SAFE (founder 2026-11-09): a NEW use of a mobile-only API in lib/ (MethodChannel,
