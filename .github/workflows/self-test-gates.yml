@@ -42,6 +42,7 @@ on:
       - '.github/actions/table-design/**'
       - 'declarations/table-design.json'
       - 'scripts/**'
+      - 'tools/speed_gate/**'
       - 'taxo-contract/**'
 
   # ── pull_request: NO paths filter. This is load-bearing. ────────────────────
@@ -201,6 +202,8 @@ jobs:
         run: python3 scripts/test_wireframe_link.py
       - name: Run declaration gate self-test (temp git repos, no network)
         run: python3 scripts/test_declaration_gate.py
+      - name: Run SPEED-1 G1/G2 self-test (temp git repos, no network)
+        run: python3 -m pytest tools/speed_gate -q
       - name: Run org_n ratchet self-test (temp git repos, no network)
         run: python3 scripts/test_org_literal_gate.py
       - name: Run table design gate self-test (temp git repos, no network)

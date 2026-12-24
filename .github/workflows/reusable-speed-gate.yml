@@ -1,0 +1,83 @@
+name: Reusable — UI speed gates G1, G2 (SPEED-1)
+
+# gate-kind: block
+# digest-owner: A2-IAC-A01
+#
+# specs offline-first/spec-ui-speed-gates.md rev 6.1 section 4. Founder, 7 Dec
+# 2026: block from day one, no warnings. G1 raw spinner, G2 raw write (PUT and
+# DELETE), on the lines a PR adds. The exemptions are coding-rules
+# offline-first/closed-list.yaml; until that file merges the gate passes and
+# says it isn't live yet. Callers pass `secrets: inherit` (the closed list is in
+# a private repo).
+
+on:
+  workflow_call:
+    inputs:
+      runner: { type: string, default: orbit-ci-light }
+
+jobs:
+  speed-gate:
+    # RUSH-MODE-1: skipped (reports success) while 'speed-gate' is in the org variable CI_RUSH_SKIP
+    if: ${{ !contains(format(',{0},', vars.CI_RUSH_SKIP), ',speed-gate,') }}
+    runs-on: ${{ inputs.runner }}
+    name: UI speed gates (SPEED-1 G1, G2)
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the PR
+        uses: actions/checkout@v5.1.0
+        with:
+          fetch-depth: 0
+
+      # The gate comes from purpusgit/.github main, never from the PR: a branch
+      # cannot weaken the check that reads it.
+      - name: Fetch the gate script
+        uses: actions/checkout@v5.1.0
+        with:
+          repository: purpusgit/.github
+          ref: main
+          path: .speed-gate-src
+          sparse-checkout: tools/speed_gate/speed_gate.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      # No token means the gate can't tell "not merged yet" from "can't read",
+      # so this step is not continue-on-error: it fails closed.
+      - name: Read-only token for the closed list (coding-rules)
+        id: cr
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ secrets.ORBIT_BOT_APP_ID }}
+          private-key: ${{ secrets.ORBIT_BOT_PRIVATE_KEY }}
+          owner: purpusgit
+          repositories: coding-rules
+          permission-contents: read
+
+      - name: Fetch the closed list from coding-rules main
+        uses: actions/checkout@v5.1.0
+        with:
+          repository: purpusgit/coding-rules
+          ref: main
+          token: ${{ steps.cr.outputs.token }}
+          path: .speed-gate-rules
+          sparse-checkout: offline-first/closed-list.yaml
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: SPEED-1 G1 raw spinner, G2 raw write
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          set -uo pipefail
+          if [ -z "${BASE_REF}" ]; then
+            echo "::error::github.base_ref is empty. SPEED-1 runs on a pull_request."
+            exit 1
+          fi
+          script=".speed-gate-src/tools/speed_gate/speed_gate.py"
+          if [ ! -f "$script" ]; then
+            echo "::error::speed_gate.py was not fetched from purpusgit/.github main; refusing to report green without running the gate."
+            exit 1
+          fi
+          git fetch -q --no-tags origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
+          python3 -I "$script" "origin/${BASE_REF}" ".speed-gate-rules/offline-first/closed-list.yaml"
