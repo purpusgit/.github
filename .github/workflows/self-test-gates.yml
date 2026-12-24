@@ -207,3 +207,5 @@ jobs:
         run: python3 scripts/test_feature_gate_scan.py
       - name: Run Google client live gate self-test (no network)
         run: python3 scripts/google_client_live_gate.py --demo
+      - name: Run local_attest lock-drift self-test (temp git repos, no network)
+        run: python3 scripts/test_local_attest.py

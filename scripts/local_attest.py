@@ -153,7 +153,10 @@ def session(base):
     work = tempfile.mkdtemp(prefix="local-attest-")
     sh(["git", "worktree", "add", "-q", "--detach", work, head], cwd=root)
     try:
-        sh(["flutter", "pub", "get"], cwd=work)
+        # --no-example: a package's example/ app has its own constraints, and resolving it here broke version
+        # solving for a suite that never runs it (specs#411 7291454554; spec-git-gate-audit §1.5).
+        sh(["flutter", "pub", "get", "--no-example"], cwd=work)
+        lock_drift(work)
         f = fields(work, tree)
         os.makedirs(STATE_DIR, exist_ok=True)
         fenv = fixed_env(work)
@@ -194,6 +197,20 @@ def session(base):
         print(f"local_attest: attested. Post it: {os.path.join(outdir, 'attestation.json')}")
     finally:
         subprocess.run(["git", "worktree", "remove", "--force", work], cwd=root, capture_output=True)
+
+
+def lock_drift(work):
+    """Refuse at once when `pub get` rewrote a committed pubspec.lock (specs#411 7445569890, 7569890843, 7570027026).
+
+    The attestation hashes the lock this run resolved, while CI hashes the committed one, so the PR could never match:
+    the session used to run the whole suite and then fail on `lock_sha256`. A lock that isn't committed is fine."""
+    tracked = subprocess.run(["git", "ls-files", "--error-unmatch", "pubspec.lock"], cwd=work, capture_output=True).returncode == 0
+    if not tracked:
+        return
+    if subprocess.run(["git", "diff", "--quiet", "--", "pubspec.lock"], cwd=work).returncode != 0:
+        sys.exit("local_attest: not attested: `flutter pub get` rewrote the committed pubspec.lock, so CI's lock would "
+                 "not match this run's. Run `flutter pub get` on your branch, commit the pubspec.lock it wrote, and run "
+                 "again.")
 
 
 def parse_report(path):

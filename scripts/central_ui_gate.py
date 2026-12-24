@@ -15,7 +15,7 @@ Env: BASE_REF (default origin/cwb), GH_TOKEN (read token for pkg_orbit_client_co
 Exit 0 clean, 1 on findings, 2 when an input can't be read (never passes on an unreadable input).
 Test: python3 scripts/test_central_ui_gate.py
 """
-import os, re, subprocess, sys, urllib.request
+import os, re, subprocess, sys, time, urllib.error, urllib.request
 
 MANIFEST = "test/UI/web_visual/manifest.yaml"
 CORE_REPO = "purpusgit/pkg_orbit_client_core"
@@ -126,15 +126,37 @@ def core_ref(lock_text):
     return "cwb"
 
 
-def fetch_core(path, ref, token):
+def fetch_core(path, ref, token, _open=urllib.request.urlopen, _sleep=time.sleep):
+    """Read one client_core file. Every failure is an InputError that names its cause (specs#411 7570709876: a bare
+    "HTTP Error 403" sent PR authors hunting in their own diff): no token minted, GitHub's rate limit (infrastructure,
+    retried once when GitHub says how long to wait), or a token that cannot read client_core."""
+    if not token:
+        raise InputError(f"could not read {CORE_REPO} {path}: no read token was minted for client_core (the caller must "
+                         "pass `secrets: inherit`, and the org secrets ORBIT_BOT_APP_ID / ORBIT_BOT_PRIVATE_KEY must be "
+                         "shared with this repo). Infrastructure, not this PR")
     req = urllib.request.Request(f"https://api.github.com/repos/{CORE_REPO}/contents/{path}?ref={ref}",
-                                 headers={"Accept": "application/vnd.github.raw",
-                                          **({"Authorization": f"Bearer {token}"} if token else {})})
-    try:
-        with urllib.request.urlopen(req, timeout=30) as r:
-            return r.read().decode("utf-8")
-    except Exception as e:  # noqa: BLE001 - every failure is an unreadable input, reported by name
-        raise InputError(f"could not read {CORE_REPO} {path} at {ref}: {e}")
+                                 headers={"Accept": "application/vnd.github.raw", "Authorization": f"Bearer {token}"})
+    for attempt in (1, 2):
+        try:
+            with _open(req, timeout=30) as r:
+                return r.read().decode("utf-8")
+        except urllib.error.HTTPError as e:
+            h = e.headers or {}
+            limited = e.code == 429 or (e.code == 403 and (h.get("X-RateLimit-Remaining") == "0" or h.get("Retry-After")))
+            wait = int(h.get("Retry-After") or 0) if str(h.get("Retry-After") or "0").isdigit() else 0
+            if limited and attempt == 1 and 0 < wait <= 60:
+                _sleep(wait)
+                continue
+            if limited:
+                why = "GitHub's API rate limit was hit. Infrastructure, not this PR: re-run the job once"
+            elif e.code in (401, 403, 404):
+                why = (f"HTTP {e.code}: the minted token cannot read it (orbit-sessions-bot must be installed with access "
+                       "to pkg_orbit_client_core). Infrastructure, not this PR")
+            else:
+                why = f"HTTP {e.code}"
+            raise InputError(f"could not read {CORE_REPO} {path} at {ref}: {why}")
+        except Exception as e:  # noqa: BLE001 - every failure is an unreadable input, reported by name
+            raise InputError(f"could not read {CORE_REPO} {path} at {ref}: {e}")
 
 
 def index_inputs(index, names_text):
