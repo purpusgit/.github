@@ -44,6 +44,9 @@
     on the contract's tenant_scope_exempt list, with a one-line reason. A join
     constrained by a parent that filtered organization_idfr in the same statement
     passes (the predicate is anywhere in the statement). INSERT is not judged.
+    A deliberate read of a table that does hold the column is exempt per file and
+    counted: `<path>#<table>#<n>` covers exactly up to n statements there. One more
+    and every one of them is RED, so a new unscoped read can't hide behind it.
     Rolled out advisory first; blocking only once its hit list is empty or every
     row carries a reason.
 """
@@ -340,8 +343,15 @@ def _template_literals(text):
 
 def scan_tenant_scope(rel, text, contract, findings):
     """Rule 2.7 (N2): a statement on a shared tenant table must filter organization_idfr."""
-    exempt = {k.lower() for k in contract.get("tenant_scope_exempt", {})}
-    seen = set()
+    exempt, sites = set(), {}
+    for k in contract.get("tenant_scope_exempt", {}):
+        if "#" in k:
+            path, table, n = k.split("#")
+            if path == rel.replace(os.sep, "/"):
+                sites[table.lower()] = int(n)
+        else:
+            exempt.add(k.lower())
+    seen, hits = set(), []
     for lo, hi in _template_literals(text):
         body = text[lo:hi]
         pos = 0
@@ -361,9 +371,16 @@ def scan_tenant_scope(rel, text, contract, findings):
                 if key in seen:
                     continue
                 seen.add(key)
-                findings.append((RED, "2.7", rel, line,
-                                 f"{m.group(1)}.{table} read or written with no organization_idfr predicate "
-                                 f"(TENANT SCOPE); filter it, or add the table to tenant_scope_exempt with a reason"))
+                hits.append((line, m.group(1), table))
+    for line, schema, table in hits:
+        allowed = sites.get(table.lower(), 0)
+        found = sum(1 for h in hits if h[2].lower() == table.lower())
+        if found <= allowed:
+            continue
+        over = f"; this file's exemption covers {allowed}, found {found}" if allowed else ""
+        findings.append((RED, "2.7", rel, line,
+                         f"{schema}.{table} read or written with no organization_idfr predicate "
+                         f"(TENANT SCOPE); filter it, or add the table to tenant_scope_exempt with a reason{over}"))
 
 
 def main():

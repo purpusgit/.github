@@ -44,6 +44,7 @@
     "src/api-admin/**": "test glob exemption"
   },
   "tenant_scope_exempt": {
-    "fixture_exempt_table": "fixture: exempt by name"
+    "fixture_exempt_table": "fixture: exempt by name",
+    "src/api/t/site.sql.ts#org_member#2": "fixture: exempt in one file, counted"
   }
 }
