@@ -143,5 +143,57 @@ class Gate(unittest.TestCase):
         self.assertEqual(G.core_ref("packages:\n  get:\n    version: 1\n"), "cwb")
 
 
+class Fetch(unittest.TestCase):
+    """fetch_core names why it could not read (specs#411 7570709876)."""
+
+    def err(self, code, headers):
+        import email.message
+        m = email.message.Message()
+        for k, v in headers.items():
+            m[k] = v
+        return G.urllib.error.HTTPError("u", code, "x", m, None)
+
+    def opener(self, *outcomes):
+        calls = []
+
+        def _open(req, timeout):
+            calls.append(req.full_url)
+            o = outcomes[len(calls) - 1]
+            if isinstance(o, Exception):
+                raise o
+            class R:
+                def __enter__(s): return s
+                def __exit__(s, *a): return False
+                def read(s): return o
+            return R()
+        return _open, calls
+
+    def test_no_token_is_named_and_never_calls_github(self):
+        op, calls = self.opener()
+        with self.assertRaises(G.InputError) as e:
+            G.fetch_core("CENTRAL_UI.md", "cwb", "", _open=op)
+        self.assertIn("no read token was minted", str(e.exception))
+        self.assertEqual(calls, [])
+
+    def test_rate_limit_is_retried_once_then_read(self):
+        op, calls = self.opener(self.err(403, {"X-RateLimit-Remaining": "0", "Retry-After": "2"}), b"ok")
+        slept = []
+        self.assertEqual(G.fetch_core("CENTRAL_UI.md", "cwb", "t", _open=op, _sleep=slept.append), "ok")
+        self.assertEqual((len(calls), slept), (2, [2]))
+
+    def test_rate_limit_twice_is_named_infrastructure(self):
+        lim = self.err(403, {"X-RateLimit-Remaining": "0", "Retry-After": "2"})
+        op, _ = self.opener(lim, lim)
+        with self.assertRaises(G.InputError) as e:
+            G.fetch_core("CENTRAL_UI.md", "cwb", "t", _open=op, _sleep=lambda s: None)
+        self.assertIn("rate limit", str(e.exception))
+
+    def test_a_token_without_access_is_named(self):
+        op, _ = self.opener(self.err(403, {}))
+        with self.assertRaises(G.InputError) as e:
+            G.fetch_core("CENTRAL_UI.md", "cwb", "t", _open=op)
+        self.assertIn("cannot read it", str(e.exception))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)
