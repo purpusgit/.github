@@ -173,6 +173,18 @@ on:
         required: false
         type: boolean
         default: false
+      run_speed:
+        description: >-
+          SPEED-1 G1 raw spinner and G2 raw write (specs offline-first/spec-ui-speed-gates.md section 4): an added
+          lib/**/*.dart line may not add a raw CircularProgressIndicator, LinearProgressIndicator,
+          CupertinoActivityIndicator or Shimmer, nor a direct PUT or DELETE on an HTTP client, outside client_core;
+          files listed in coding-rules offline-first/closed-list.yaml are exempt. Pull requests only. Logic and
+          tests: tools/speed_gate/. Reads the closed list from a private repo, so the caller MUST pass
+          `secrets: inherit`; without it the gate fails closed. Honours the RUSH-MODE-1 key `speed-gate`.
+          DEFAULTS TRUE (founder, 7 Dec: block from day one).
+        required: false
+        type: boolean
+        default: true
       run_web_safe:
         description: >-
           WEB-SAFE (founder 2026-11-09): a NEW use of a mobile-only API in lib/ (MethodChannel,
@@ -1178,6 +1190,68 @@ jobs:
           fi
           python3 -I "${GITHUB_WORKSPACE}/.gutter-gate-src/scripts/gutter_gate.py" "$BASE_SHA" "$HEAD_SHA"
 
+      # ── SPEED-1 G1/G2 (specs offline-first/spec-ui-speed-gates.md section 4) ───────────
+      # The script comes from this repo's main; the closed list from coding-rules main. No token
+      # means the gate can't tell "file not merged" from "can't read", so the run step fails closed.
+      - name: Read-only token for the SPEED-1 closed list (coding-rules)
+        id: speed_tok
+        if: ${{ inputs.run_speed && github.event_name == 'pull_request' && !contains(format(',{0},', vars.CI_RUSH_SKIP), ',speed-gate,') }}
+        continue-on-error: true
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ secrets.ORBIT_BOT_APP_ID }}
+          private-key: ${{ secrets.ORBIT_BOT_PRIVATE_KEY }}
+          owner: purpusgit
+          repositories: coding-rules
+          permission-contents: read
+
+      - name: Fetch the SPEED-1 script
+        id: speed_src
+        if: ${{ inputs.run_speed && github.event_name == 'pull_request' && !contains(format(',{0},', vars.CI_RUSH_SKIP), ',speed-gate,') }}
+        continue-on-error: true
+        uses: actions/checkout@v4
+        with:
+          repository: purpusgit/.github
+          ref: main
+          path: .speed-gate-src
+          sparse-checkout: tools/speed_gate/speed_gate.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Fetch the SPEED-1 closed list
+        id: speed_list
+        if: ${{ inputs.run_speed && github.event_name == 'pull_request' && !contains(format(',{0},', vars.CI_RUSH_SKIP), ',speed-gate,') && steps.speed_tok.outcome == 'success' }}
+        continue-on-error: true
+        uses: actions/checkout@v4
+        with:
+          repository: purpusgit/coding-rules
+          ref: main
+          token: ${{ steps.speed_tok.outputs.token }}
+          path: .speed-gate-rules
+          sparse-checkout: offline-first/closed-list.yaml
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: SPEED-1 G1 raw spinner, G2 raw write
+        id: speed
+        if: ${{ inputs.run_speed && github.event_name == 'pull_request' && !contains(format(',{0},', vars.CI_RUSH_SKIP), ',speed-gate,') }}
+        continue-on-error: true
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          TOK: ${{ steps.speed_tok.outcome }}
+          LIST: ${{ steps.speed_list.outcome }}
+        run: |
+          set -euo pipefail
+          if [ "$TOK" != "success" ] || [ "$LIST" != "success" ]; then
+            echo "::error title=SPEED-1::could not read coding-rules offline-first/closed-list.yaml (token $TOK, fetch $LIST). The caller must pass secrets: inherit."
+            exit 1
+          fi
+          if [ -n "$(git ls-files -- '.speed-gate-src/*' '.speed-gate-rules/*')" ]; then
+            echo "::error title=SPEED-1::this PR commits .speed-gate-src or .speed-gate-rules, the paths the gate's own files are checked out to"
+            exit 1
+          fi
+          python3 -I "${GITHUB_WORKSPACE}/.speed-gate-src/tools/speed_gate/speed_gate.py" "$BASE_SHA" "${GITHUB_WORKSPACE}/.speed-gate-rules/offline-first/closed-list.yaml"
+
       # ── WEB-SAFE (founder 2026-11-09) ─────────────────────────────────────────
       # Same shape as G-CENTRAL: the script comes from this repo's main, never from the PR.
       - name: Fetch the WEB-SAFE script
@@ -1482,6 +1556,10 @@ jobs:
             G-CENTRAL central UI~${{ steps.central.outcome }}~a new web_visual manifest row does not name its client_core CENTRAL_UI.md row (or lacks its central_exceptions.yaml entry), or the PR adds a copy of a central widget, route or wrapped package - OR an input could not be read and the gate refused to pass
             Gutter gate script fetch~${{ steps.gutter_src.outcome }}~the gutter gate script could not be checked out from purpusgit/.github main, so PageContentWidth( calls were never checked
             PHONE-EDGE-1 gutter gate~${{ steps.gutter.outcome }}~an added or changed PageContentWidth( call states no gutter: give it an explicit top-level padding: (e.g. EdgeInsets.zero), or padding: null / no padding plus a // gutter: wrapper marker - OR the PR commits .gutter-gate-src
+            SPEED-1 closed-list token~${{ steps.speed_tok.outcome }}~no read token for coding-rules could be minted, so the SPEED-1 closed list could not be read: the caller must pass secrets: inherit
+            SPEED-1 closed-list fetch~${{ steps.speed_list.outcome }}~coding-rules offline-first/closed-list.yaml could not be checked out with the minted token
+            SPEED-1 script fetch~${{ steps.speed_src.outcome }}~the SPEED-1 script could not be checked out from purpusgit/.github main, so spinners and raw writes were never checked
+            SPEED-1 G1 raw spinner, G2 raw write~${{ steps.speed.outcome }}~an added lib/ line adds a raw CircularProgressIndicator, LinearProgressIndicator, CupertinoActivityIndicator or Shimmer (use FirstLoadSkeleton), or a PUT or DELETE straight to an HTTP client (use client_core's Outbox); a network-only file is listed by path in coding-rules offline-first/closed-list.yaml - OR the closed list could not be read (the caller must pass secrets: inherit)
             Translation keys (self)~${{ steps.tk_self_check.outcome }}~a translation key added or changed in this PR is missing from one or more locales in this repo's OWN assets/translations
             Wireframe declared (advisory, not required)~${{ steps.wireframe.outcome }}~this PR changes Dart under lib/ and no wireframe box is ticked in the PR body — a founder-issued directive, recorded here as a loud signal only; ticking it is NOT enforced by this job
         run: |
