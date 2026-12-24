@@ -22,17 +22,16 @@ description: >-
 #         - uses: actions/checkout@v5.1.0
 #           with: { fetch-depth: 0, persist-credentials: false }
 #         - uses: purpusgit/.github/.github/actions/table-design@main
-#           with: { mode: report }                       # `block` after the shadow week (spec §6 step 2)
+#           with: { mode: <shadow week: the report value; then block> }   # spec §6 steps 1 and 2
 #
 # Never filter it with `paths:`: a required check that never reports leaves the PR waiting forever. It exits green in
 # under a second when no migration file with a CREATE TABLE or ALTER TABLE changed. Promotion PRs (sandbox or dev into
-# main, master or production) pass at once. Rollback (spec §6 step 3): `mode: report`, or make the check non-required
-# in that repo. Rules, config (declarations/table-design.json), snapshot and exceptions format: A5-DB-A01.
+# main, master or production) pass at once. Rollback (spec §6 step 3): make the check non-required in that repo. Rules, config (declarations/table-design.json), snapshot and exceptions format: A5-DB-A01.
 
 inputs:
   mode:
-    description: report (never fails) or block (fails on any fail-level finding)
-    default: report
+    description: block (fails on any fail-level finding), or the shadow week's report value (never fails)
+    default: block
 
 runs:
   using: composite
