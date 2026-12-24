@@ -1,0 +1,15 @@
+{
+  "_owner": "A5-DB-A01 owns every list here (specs database/spec-table-design-gate.md §2, §3). The gate's wiring: A5-GIT-A01.",
+  "rule_rev": 4,
+  "rule_link": "https://github.com/purpusgit/coding-rules/blob/main/database/table-design-1-how-a-table-is-built.md",
+  "migration_paths": {
+    "default": ["src/migrations/", "sql/", "changelogs/", "migrations/", "database/migrations/", "db/"]
+  },
+  "never_read": ["(^|/)ci/", "(^|/)tests?/", "(^|/)__tests__/", "(^|/)fixtures/", "-mirror\\.sql$"],
+  "tenant_placeholders": ["{{TENANT_SCHEMA}}", "__SCHEMA__", "<schema>"],
+  "tenant_changelogs": {},
+  "skip_schemas": ["nlq"],
+  "known_tenant_links": ["org_member_idfr", "org_user_type_idfr", "org_category_idfr"],
+  "long_lived_heads": ["sandbox", "dev"],
+  "promotion_bases": ["main", "master", "production"]
+}

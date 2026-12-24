@@ -1,0 +1,58 @@
+name: table-design
+description: >-
+  TABLE-DESIGN-1 in CI (specs database/spec-table-design-gate.md): every CREATE TABLE and ALTER TABLE in a PR's changed
+  migration files is checked against L1 to L12 of the rule. A composite action, not a reusable workflow, so the check run
+  keeps the caller's job name, `table-design`, which branch protection requires.
+# gate-kind: block
+# digest-owner: A5-GIT-A01
+#
+# Each service repo with migrations adds .github/workflows/table-design.yml:
+#
+#   name: table-design
+#   on:
+#     pull_request:
+#       types: [opened, edited, synchronize, reopened]   # `edited`: a changed PR body re-runs the body check (L11)
+#   permissions:
+#     contents: read
+#   jobs:
+#     table-design:                                      # the required check's name
+#       runs-on: orbit-ci-light
+#       timeout-minutes: 5
+#       steps:
+#         - uses: actions/checkout@v5.1.0
+#           with: { fetch-depth: 0, persist-credentials: false }
+#         - uses: purpusgit/.github/.github/actions/table-design@main
+#           with: { mode: report }                       # `block` after the shadow week (spec §6 step 2)
+#
+# Never filter it with `paths:`: a required check that never reports leaves the PR waiting forever. It exits green in
+# under a second when no migration file with a CREATE TABLE or ALTER TABLE changed. Promotion PRs (sandbox or dev into
+# main, master or production) pass at once. Rollback (spec §6 step 3): `mode: report`, or make the check non-required
+# in that repo. Rules, config (declarations/table-design.json), snapshot and exceptions format: A5-DB-A01.
+
+inputs:
+  mode:
+    description: report (never fails) or block (fails on any fail-level finding)
+    default: report
+
+runs:
+  using: composite
+  steps:
+    - name: Check the tables this PR adds or changes
+      shell: bash
+      env:
+        MODE: ${{ inputs.mode }}
+      run: |
+        set -euo pipefail
+        if [ "${GITHUB_EVENT_NAME:-}" != "pull_request" ]; then
+          echo "table-design: not a pull request; nothing to check"
+          exit 0
+        fi
+        body="${RUNNER_TEMP:-/tmp}/table-design-body.txt"
+        python3 -I -c 'import json,os,sys; e=json.load(open(os.environ["GITHUB_EVENT_PATH"])); sys.stdout.write((e.get("pull_request") or {}).get("body") or "")' > "$body"
+        # Run from the gate's own files, never the PR's checkout: python puts the working directory on its path, and `-I`
+        # keeps a PR's committed modules from being imported.
+        cd "$GITHUB_ACTION_PATH/../../.."
+        python3 -I scripts/table_design_gate.py --repo "$GITHUB_WORKSPACE" \
+          --repo-name "${GITHUB_REPOSITORY#*/}" --base-ref "origin/${GITHUB_BASE_REF}" \
+          --head-ref "${GITHUB_HEAD_REF:-}" --base-branch "${GITHUB_BASE_REF}" \
+          --body-file "$body" --mode "$MODE"
