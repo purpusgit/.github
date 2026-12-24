@@ -1,3 +1,5 @@
+# gate-kind: block
+# digest-owner: A5-GIT-A01
 name: Flutter Analyze — reusable (pkg_* packages)
 
 # Runs EXACTLY the predicate the pkg_* repos already ran before conversion:
