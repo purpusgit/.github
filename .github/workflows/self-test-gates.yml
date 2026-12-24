@@ -199,6 +199,8 @@ jobs:
         run: python3 scripts/test_wireframe_link.py
       - name: Run declaration gate self-test (temp git repos, no network)
         run: python3 scripts/test_declaration_gate.py
+      - name: Run org_n ratchet self-test (temp git repos, no network)
+        run: python3 scripts/test_org_literal_gate.py
       - name: Run G-SIGN play signing gate self-test (no network)
         run: cd scripts && python3 -m unittest -v test_play_sign_gate
       - name: Run gutter gate self-test (temp git repos, no network)

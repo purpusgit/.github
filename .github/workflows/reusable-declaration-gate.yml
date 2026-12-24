@@ -1,4 +1,6 @@
 name: Reusable — Declaration gate (a new or changed table needs its entry)
+# gate-kind: block
+# digest-owner: A5-GIT-A01
 
 # OFFLINE-01's declaration CI check (specs offline-first/declaration-ci-check.md). A pull request that adds or changes a
 # table or collection fails unless the same PR carries that table's entry in declarations/data.yaml, complete. It judges
@@ -101,6 +103,7 @@ jobs:
           path: .declaration-gate-src
           sparse-checkout: |
             scripts/declaration_gate.py
+            scripts/org_literal_gate.py
             declarations
           sparse-checkout-cone-mode: false
           persist-credentials: false
@@ -128,3 +131,16 @@ jobs:
             --base-ref "origin/${BASE_REF}" \
             --mode "${MODE}" \
             --owners declarations/owners.yaml
+
+      # Data door B2 (specs platform/org-isolation/spec-one-data-door.md): no new hard-coded `org_n.`. A step of this job, so
+      # there is no new check to require. A repo is gated once declarations/org-literal-baseline.json is on its base or in the
+      # PR; without it this step passes at once. It runs after a red declaration step too, so a PR sees both answers.
+      - name: No new hard-coded org_n
+        if: ${{ !cancelled() }}
+        env:
+          MODE: ${{ inputs.mode }}
+          BASE_REF: ${{ inputs.base_ref || github.base_ref }}
+        run: |
+          set -euo pipefail
+          cd .declaration-gate-src
+          python3 -I scripts/org_literal_gate.py --repo "${GITHUB_WORKSPACE}" --base-ref "origin/${BASE_REF}" --mode "${MODE}"
