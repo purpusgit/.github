@@ -88,8 +88,22 @@ runs:
             # Attested: the runner still runs the blocking spot-check below (outside critic, 26 Nov: an attestation is
             # self-reported JSON, so a few minutes of real tests on our runner is what keeps it honest).
             echo "ATTEST-GATE-1: attestation matches this PR head; the runner runs only the spot-check."
-          elif echo "$why" | grep -qE 'could not read|CI_TRUST_LOCAL is off'; then
-            echo "::warning title=ATTEST-GATE-1::the attestation store could not be read or trust is off, so the runner runs the full suite instead of failing"
+          elif echo "$why" | grep -q 'CI_TRUST_LOCAL is off'; then
+            # NEVER-OFF-1 (founder, 24 Dec 20:06 IST: "I want to strictly stop the PRs ... How come there is no alert on
+            # this?"). Trust off used to print a warning and run the full suite, so for weeks no PR needed proof and
+            # nobody heard. The switch now stops the PR, loudly, until an org admin turns it back on.
+            echo "::error title=ATTEST-GATE-1 switched off::the org variable CI_TRUST_LOCAL is off, so this PR cannot be checked against its session's test run. An org admin sets it back on (A2-IAC-00, specs#3874). The gate never passes silently."
+            exit 1
+          elif echo "$why" | grep -q 'could not read'; then
+            # The store is a raw GitHub file; a read can fail for a moment. One retry, then red with the reason.
+            sleep 20
+            why="$(GITHUB_OUTPUT="$att_out" python3 "$GITHUB_ACTION_PATH/../../../scripts/local_attest.py" ci-check 2>&1 || true)"
+            echo "$why"
+            if ! grep -q '^skip=true' "$att_out" 2>/dev/null; then
+              echo "::error title=ATTEST-GATE-1 store unreadable::the attestation could not be read ($(echo "$why" | tail -1)). Re-run this job; if it repeats, post on specs#3874."
+              exit 1
+            fi
+            echo "ATTEST-GATE-1: attestation matches this PR head on the second read; the runner runs only the spot-check."
           else
             echo "::error title=Not attested (ATTEST-GATE-1)::A PR into $base_ref needs the session's own test run as proof; CI does not run the full suite for it. After your last push, from the package root: curl -sL https://raw.githubusercontent.com/purpusgit/.github/main/scripts/local_attest.py -o /tmp/local_attest.py && python3 /tmp/local_attest.py session. Then send build/local_attest/attestation.json to the box helper on stdin through the sandbox owner connector: python3 /root/.orbit-bridge/attest_post.py <repo> <pr> < attestation.json (paste the JSON into a heredoc). The helper re-runs this check."
             exit 1
