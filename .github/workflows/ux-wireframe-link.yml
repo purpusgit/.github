@@ -12,7 +12,7 @@ name: ux-wireframe-link (org ruleset target, standalone, warn-only)
 
 on:
   pull_request:
-    types: [opened, edited, synchronize, reopened, ready_for_review]
+    types: [opened, edited, synchronize, reopened]
 
 concurrency:
   group: ux-wireframe-link-${{ github.repository }}-${{ github.event.pull_request.number }}
