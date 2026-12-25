@@ -64,7 +64,7 @@ jobs:
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
-      - name: SPEED-1 G1 raw spinner, G2 raw write
+      - name: SPEED-1 G1 raw spinner, G2 raw write, G3 instant-offline test
         env:
           BASE_REF: ${{ github.base_ref }}
           GITHUB_REPOSITORY: ${{ github.repository }}

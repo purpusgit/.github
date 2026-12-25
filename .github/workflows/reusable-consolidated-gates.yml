@@ -1461,7 +1461,7 @@ jobs:
 
       # One row per gate step above: label ~ outcome ~ the one-line reason a FAIL means.
       # `outcome` (not `conclusion`) is what continue-on-error preserves.
-      # ── SPEED-1 G1/G2 (specs offline-first/spec-ui-speed-gates.md section 4) ───────────
+      # ── SPEED-1 G1/G2/G3 (specs offline-first/spec-ui-speed-gates.md section 4) ────────
       # Placed last, just before Verdict, with no continue-on-error (the no-warn gate refuses new ones):
       # a failure fails the job as its own named step; it has no Verdict row (rows are for continue-on-error steps).
       # The script comes from this repo's main; the closed list from coding-rules main. No token
@@ -1502,7 +1502,7 @@ jobs:
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
-      - name: SPEED-1 G1 raw spinner, G2 raw write
+      - name: SPEED-1 G1 raw spinner, G2 raw write, G3 instant-offline test
         id: speed
         if: ${{ inputs.run_speed && github.event_name == 'pull_request' && !contains(format(',{0},', vars.CI_RUSH_SKIP), ',speed-gate,') }}
         env:

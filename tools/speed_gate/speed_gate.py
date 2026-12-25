@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""SPEED-1 UI speed gates G1 and G2 (specs offline-first/spec-ui-speed-gates.md rev 6.1, section 4).
+"""SPEED-1 UI speed gates G1, G2 and G3 (specs offline-first/spec-ui-speed-gates.md rev 6.1, section 4).
 
 Founder, 7 Dec 2026: block from day one, no warning mode. Only lines a PR ADDS
 under lib/**/*.dart are read, so old screens don't turn every build red.
@@ -11,6 +11,10 @@ under lib/**/*.dart are read, so old screens don't turn every build red.
   G2 raw write    a PUT or DELETE call on the app's HTTP clients (GetConnect,
                   http, dio) outside client_core's Outbox. POST and PATCH are
                   not covered until the outbox takes them (spec 3.2).
+  G3 instant      a new screen, or a changed screen already on
+     offline      LocalFirstController, with no test that opens it through
+                  client_core's expectInstantOffline helper (see the G3 section
+                  below). The test itself runs in the repo's own flutter test.
 
 The exemptions are coding-rules `offline-first/closed-list.yaml`: the closed
 list of network-only codes (OFFLINE-DEFAULT-1) and, under each code, the file
@@ -240,6 +244,160 @@ def find(diff_text, closed, repository=""):
     return findings
 
 
+# --- G3 instant offline ----------------------------------------------------------
+"""SPEED-1 G3 instant offline (specs offline-first/spec-ui-speed-gates.md rev 6.1, section 4).
+
+A pull request that ADDS a screen, or CHANGES a screen already on
+LocalFirstController, must ship a test that opens that screen through
+client_core's `expectInstantOffline` helper. Whether the test passes is checked
+at run time by the repo's own `flutter test`; this pass only checks that the
+test exists and names the screen.
+
+  screen        a lib/**/*.dart file with a widget class (StatelessWidget,
+                StatefulWidget, ConsumerWidget, GetView, GetWidget...) that
+                builds a Scaffold.
+  on controller the screen names LocalFirstController, or a class that some
+                lib/ file declares as `extends LocalFirstController`.
+  covered       a test/ or integration_test/ file that calls
+                `expectInstantOffline(` and names one of the screen's widget
+                classes.
+
+Not checked: generated files, files on the closed list (network-only by
+design), and a screen that reads nothing from the server, which says so with a
+`// g3: no server read` line (spec: "a screen that reads nothing from the server
+needs no such test"). A one-line fix to an old screen not yet on the controller
+is never blocked.
+"""
+
+
+WIDGET_CLASS_RX = re.compile(
+    r"^\s*(?:abstract\s+)?class\s+(\w+)(?:<[^>{]*>)?\s+extends\s+"
+    r"(?:StatelessWidget|StatefulWidget|ConsumerWidget|ConsumerStatefulWidget|"
+    r"HookWidget|HookConsumerWidget|GetView|GetWidget)\b",
+    re.MULTILINE,
+)
+SCAFFOLD_RX = re.compile(r"\bScaffold\s*\(")
+CONTROLLER_SUBCLASS_RX = re.compile(
+    r"\bclass\s+(\w+)(?:<[^>{]*>)?\s+extends\s+LocalFirstController\b"
+)
+EXEMPT_MARK_RX = re.compile(r"^\s*//\s*g3\s*:\s*no server read\b", re.IGNORECASE | re.MULTILINE)
+HELPER_CALL_RX = re.compile(r"\bexpectInstantOffline\s*\(")
+TEST_ROOTS = ("test/", "integration_test/")
+
+
+@dataclasses.dataclass(frozen=True)
+class G3Finding:
+    file: str
+    line: int
+    message: str
+
+
+def widget_classes(text):
+    return WIDGET_CLASS_RX.findall(text)
+
+
+def is_screen(text):
+    return bool(widget_classes(text)) and bool(SCAFFOLD_RX.search(text))
+
+
+def controller_names(lib_texts):
+    """LocalFirstController plus every lib/ class declared as extending it."""
+    names = {"LocalFirstController"}
+    for text in lib_texts:
+        names.update(CONTROLLER_SUBCLASS_RX.findall(text))
+    return names
+
+
+def on_controller(text, names):
+    return any(re.search(rf"\b{re.escape(n)}\b", text) for n in names)
+
+
+def covered_names(test_texts):
+    """Every word in a test file that calls the helper; a screen is covered when one of its classes is in it."""
+    words = set()
+    for text in test_texts:
+        if HELPER_CALL_RX.search(text):
+            words.update(re.findall(r"\b[A-Za-z_]\w*\b", text))
+    return words
+
+
+def _generated(path):
+    return path.endswith(".g.dart") or path.endswith(".freezed.dart")
+
+
+def find_g3(added, modified, read, lib_paths, test_paths, closed_globs, repo="."):
+    """G3 findings.
+
+    added, modified: lib/**/*.dart paths the diff adds or changes.
+    read(path): the file's text at the PR head ("" when it can't be read).
+    lib_paths, test_paths: every lib/ and test file at the PR head.
+    closed_globs: the closed list's `<repo>/<path>` globs.
+    """
+    names = None
+    covered = None
+    findings = []
+    for path, is_new in [(p, True) for p in added] + [(p, False) for p in modified]:
+        if not path.startswith("lib/") or not path.endswith(".dart") or _generated(path):
+            continue
+        if any(fnmatch.fnmatchcase(f"{repo}/{path}", g) for g in closed_globs):
+            continue
+        text = read(path)
+        if not text or not is_screen(text) or EXEMPT_MARK_RX.search(text):
+            continue
+        if not is_new:
+            if names is None:
+                names = controller_names(read(p) for p in lib_paths)
+            if not on_controller(text, names):
+                continue
+        if covered is None:
+            covered = covered_names(read(p) for p in test_paths)
+        classes = widget_classes(text)
+        if any(c in covered for c in classes):
+            continue
+        what = "new screen" if is_new else "changed screen on LocalFirstController"
+        findings.append(G3Finding(
+            path, 1,
+            f"SPEED-1 G3 instant offline: {what} {', '.join(classes)} has no test that calls "
+            "expectInstantOffline( and names it. Add one under test/ with client_core's helper "
+            "(package:orbit_client_core/orbit_client_core_testing.dart), or, if the screen reads "
+            "nothing from the server, say so with a `// g3: no server read` line.",
+        ))
+    return findings
+
+
+def dart_files(root, prefixes):
+    out = []
+    for prefix in prefixes:
+        base = os.path.join(root, prefix)
+        for dirpath, _dirs, files in os.walk(base):
+            for f in files:
+                if f.endswith(".dart"):
+                    out.append(os.path.relpath(os.path.join(dirpath, f), root).replace(os.sep, "/"))
+    return sorted(out)
+
+
+
+def parse_name_status(text):
+    """(added, modified) paths from `git diff --name-status --no-renames`."""
+    added, modified = [], []
+    for line in text.splitlines():
+        parts = line.split("\t")
+        if len(parts) < 2:
+            continue
+        if parts[0] == "A":
+            added.append(parts[1])
+        elif parts[0] == "M":
+            modified.append(parts[1])
+    return added, modified
+
+
+def read_text(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            return fh.read()
+    except OSError:
+        return ""
+
 def report(findings, stream=None):
     stream = sys.stdout if stream is None else stream
     for f in findings:
@@ -269,12 +427,26 @@ def main(argv):
     if proc.returncode != 0:
         print(f"speed_gate: git diff {base}...HEAD failed: {proc.stderr.strip()}", file=sys.stderr)
         return 2
-    findings = find(proc.stdout, closed, os.environ.get("GITHUB_REPOSITORY", ""))
+    repository = os.environ.get("GITHUB_REPOSITORY", "")
+    findings = find(proc.stdout, closed, repository)
+    status = subprocess.run(
+        ["git", "diff", "--no-color", "--name-status", "--no-renames", f"{base}...HEAD"],
+        capture_output=True, text=True,
+    )
+    if status.returncode != 0:
+        print(f"speed_gate: git diff --name-status {base}...HEAD failed: {status.stderr.strip()}", file=sys.stderr)
+        return 2
+    added, modified = parse_name_status(status.stdout)
+    findings += find_g3(
+        added, modified, read_text,
+        dart_files(".", ("lib/",)), dart_files(".", TEST_ROOTS),
+        [g for gs in closed.values() for g in gs], repo_name(repository) or ".",
+    )
     report(findings)
     if findings:
         print(f"SPEED-1: {len(findings)} finding(s). This gate blocks.", file=sys.stderr)
         return 1
-    print("SPEED-1 G1/G2 passed: no raw spinner or raw write on added lib/**/*.dart lines.")
+    print("SPEED-1 G1/G2/G3 passed: no raw spinner or raw write on added lib/**/*.dart lines, and every new or controller screen has an expectInstantOffline test.")
     return 0
 
 
