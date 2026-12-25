@@ -114,10 +114,15 @@ runs:
         if [ "${GITHUB_EVENT_NAME:-}" = "push" ] && [ "${PUSH_FULL_SUITE:-}" != "on" ] && [ -z "${args:-}" ]; then
           case "${GITHUB_REF_NAME:-}:${GITHUB_REPOSITORY#*/}" in
             master:*|main:*) ;;
-            *:pkg_orbit_client_core|*:pkg_orbit_japa|*:main_org_orbit|*:pkg_orbit_inapp_purchases)
-              args="$(python3 "$GITHUB_ACTION_PATH/../../../scripts/local_attest.py" spot-list "${GITHUB_RUN_ID:-0}" || true)"
+            # 25 Dec 2026 (A2-IAC-00; founder 22:58 IST: cut the i9's duplicate test work; Platform 00's CI critique of
+            # 24 Dec, "Duplicate work": every merge re-ran the whole suite): every repo's push to its working branch now
+            # runs the spot-check only. The PR already carried the session's full run (ATTEST-GATE-1, trust on since
+            # 25 Dec 23:18 IST), so the full suite after the merge repeated it on the i9.
+            *)
+              # no spot list (script missing or failing) means args stays empty and the full suite runs: fail safe
+              if ! args="$(python3 "${GITHUB_ACTION_PATH:-/nonexistent}/../../../scripts/local_attest.py" spot-list "${GITHUB_RUN_ID:-0}")"; then args=""; fi
               if [ -n "$args" ]; then
-                echo "MORNING-SUITE-1: push to ${GITHUB_REF_NAME} runs a spot-check of $(echo $args | wc -w) suite files; the full suite runs in the 08:00 IST morning suite"
+                echo "MORNING-SUITE-1: push to ${GITHUB_REF_NAME} runs a spot-check of $(echo $args | wc -w) suite files; the full suite ran in the PR session (and, for the four main apps, in the 08:00 IST morning suite)"
                 export TZ="${TZ:-Asia/Kolkata}"
                 : > "${RUNNER_TEMP:-/tmp}/local-attest-spot"
               fi ;;
