@@ -1,0 +1,86 @@
+name: "Reusable: nightly security scan (report only)"
+
+# gate-kind: report
+# digest-owner: A5-SOCIAL-A01
+#
+# Platform task #32-S7 (specs platform/PLATFORM-V2.md row S7). Trivy (dependencies, Dockerfiles, base images), Semgrep CE
+# (code), Gitleaks (secrets) and, when the caller names a web address, a ZAP baseline look at a dev or QA web app.
+#
+# REPORT ONLY. Findings never fail a run, and this never runs on a pull request: a caller has `schedule` and
+# `workflow_dispatch` only, and the first step refuses a pull request event. Making it block needs the founder's yes
+# (NO-FEAR-GATE-1). A run is red only when a scanner could not run, so "green" always means "it looked".
+#
+# No secret is needed and none may be passed. The report holds rule, file and line, never a value:
+# tools/security_scan/scan.py says how. Tool versions and checksums are pinned there.
+#
+# The scans take turns (max-parallel: 1), so a repo holds one light runner at a time.
+
+on:
+  workflow_call:
+    inputs:
+      runner:  { type: string, default: orbit-ci-light }
+      zap_url: { type: string, default: '' }   # https address of a dev or QA web app; empty means no ZAP
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    name: ${{ matrix.tool }}
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        tool: ${{ fromJSON(inputs.zap_url != '' && '["gitleaks","trivy","semgrep","zap"]' || '["gitleaks","trivy","semgrep"]') }}
+    steps:
+      - name: Never on a pull request
+        if: ${{ startsWith(github.event_name, 'pull_request') || github.event_name == 'merge_group' }}
+        run: |
+          echo "::error::The security scan is nightly and report only. Call it from a schedule, not a pull request."
+          exit 1
+
+      - name: Check out the code
+        if: ${{ matrix.tool != 'zap' }}
+        uses: actions/checkout@v5.1.0
+        with:
+          path: code
+          persist-credentials: false
+          # Gitleaks reads every commit of the branch; the others read today's files.
+          fetch-depth: ${{ matrix.tool == 'gitleaks' && '0' || '1' }}
+
+      # From purpusgit/.github main, never from the scanned repo.
+      - name: Fetch the scan script
+        uses: actions/checkout@v5.1.0
+        with:
+          repository: purpusgit/.github
+          ref: main
+          path: scan-src
+          sparse-checkout: tools/security_scan/scan.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - uses: actions/setup-python@v6.3.0
+        with:
+          python-version: "3.12"
+
+      - name: Java for ZAP
+        if: ${{ matrix.tool == 'zap' }}
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Scan
+        env:
+          TOOL: ${{ matrix.tool }}
+          TARGET: ${{ matrix.tool == 'zap' && inputs.zap_url || 'code' }}
+        run: python3 -I scan-src/tools/security_scan/scan.py "$TOOL" "$TARGET" report
+
+      - name: Keep the report
+        uses: actions/upload-artifact@v4
+        with:
+          name: security-${{ matrix.tool }}
+          path: report/${{ matrix.tool }}.json
+          retention-days: 30
