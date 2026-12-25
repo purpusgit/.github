@@ -23,8 +23,7 @@ with no file the gate passes and says it is not live yet.
 
 Usage: speed_gate.py <base-ref> [closed-list.yaml]
   Run from the caller repo root; diffs <base-ref>...HEAD. The closed list path
-  may also come from SPEED_CLOSED_LIST. A path that doesn't exist means "not
-  merged yet".
+  may also come from SPEED_CLOSED_LIST; with neither, the gate passes as not live.
 Exit: 0 clean (or not live), 1 findings, 2 the diff or the closed list could
 not be read.
 """
@@ -410,9 +409,16 @@ def main(argv):
         print("usage: speed_gate.py <base-ref> [closed-list.yaml]", file=sys.stderr)
         return 2
     base = argv[1].strip()
-    list_path = argv[2] if len(argv) > 2 else os.environ.get("SPEED_CLOSED_LIST", "")
+    explicit = len(argv) > 2 and argv[2].strip() != ""
+    list_path = argv[2] if explicit else os.environ.get("SPEED_CLOSED_LIST", "")
     if not list_path or not os.path.isfile(list_path):
-        print(f"SPEED-1 G1/G2 not live yet: {CLOSED_LIST} isn't merged (spec section 4). Passing.")
+        if explicit:
+            # The workflows always pass the path of a checkout that succeeded. Since the file is
+            # merged, a missing file there means a broken fetch or a moved file, never "not live":
+            # passing would let every planted spinner through (pkg_bookings#25).
+            print(f"::error title=SPEED-1::{CLOSED_LIST} is not at {list_path}. Refusing to pass.", file=sys.stderr)
+            return 2
+        print(f"SPEED-1 not live: no closed list given ({CLOSED_LIST}). Passing.")
         return 0
     try:
         with open(list_path, encoding="utf-8") as fh:

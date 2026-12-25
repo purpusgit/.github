@@ -152,10 +152,16 @@ def _run(cwd, *args):
                           capture_output=True, text=True, env={**os.environ, "GITHUB_REPOSITORY": "o/app"})
 
 
-def test_main_not_live_without_closed_list():
+def test_main_missing_closed_list_given_is_an_error():
     d = _repo_with_change("CircularProgressIndicator()")
     r = _run(d, os.path.join(d, "missing.yaml"))
-    assert r.returncode == 0 and "not live yet" in r.stdout
+    assert r.returncode == 2 and "Refusing to pass" in r.stderr
+
+
+def test_main_not_live_with_no_closed_list_named():
+    d = _repo_with_change("CircularProgressIndicator()")
+    r = _run(d)
+    assert r.returncode == 0 and "not live" in r.stdout
 
 
 def test_main_blocks_and_passes():
