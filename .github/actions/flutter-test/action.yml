@@ -119,7 +119,7 @@ runs:
             # runs the spot-check only. The PR already carried the session's full run (ATTEST-GATE-1, trust on since
             # 25 Dec 23:18 IST), so the full suite after the merge repeated it on the i9.
             *)
-              args="$(python3 "$GITHUB_ACTION_PATH/../../../scripts/local_attest.py" spot-list "${GITHUB_RUN_ID:-0}" || true)"
+              args="$(python3 "${GITHUB_ACTION_PATH:-/nonexistent}/../../../scripts/local_attest.py" spot-list "${GITHUB_RUN_ID:-0}" || true)"
               if [ -n "$args" ]; then
                 echo "MORNING-SUITE-1: push to ${GITHUB_REF_NAME} runs a spot-check of $(echo $args | wc -w) suite files; the full suite ran in the PR session (and, for the four main apps, in the 08:00 IST morning suite)"
                 export TZ="${TZ:-Asia/Kolkata}"
