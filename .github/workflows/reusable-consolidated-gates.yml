@@ -1,4 +1,6 @@
 name: Reusable — Consolidated one-grep gates (A2)
+# gate-kind: block
+# digest-owner: A5-GIT-A01
 
 # A2 is ROLLED OUT fleet-wide across the Flutter package repos. The earlier "scoped to
 # japa and client_core ONLY / fleet-wide DEFERRED" restriction is LIFTED (founder-authorised)
@@ -1461,7 +1463,7 @@ jobs:
       # `outcome` (not `conclusion`) is what continue-on-error preserves.
       # ── SPEED-1 G1/G2 (specs offline-first/spec-ui-speed-gates.md section 4) ───────────
       # Placed last, just before Verdict, with no continue-on-error (the no-warn gate refuses new ones):
-      # a failure here fails the job and Verdict (if: always()) still reports the row.
+      # a failure fails the job as its own named step; it has no Verdict row (rows are for continue-on-error steps).
       # The script comes from this repo's main; the closed list from coding-rules main. No token
       # means the gate can't tell "file not merged" from "can't read", so the run step fails closed.
       - name: Read-only token for the SPEED-1 closed list (coding-rules)
@@ -1554,10 +1556,6 @@ jobs:
             G-CENTRAL central UI~${{ steps.central.outcome }}~a new web_visual manifest row does not name its client_core CENTRAL_UI.md row (or lacks its central_exceptions.yaml entry), or the PR adds a copy of a central widget, route or wrapped package - OR an input could not be read and the gate refused to pass
             Gutter gate script fetch~${{ steps.gutter_src.outcome }}~the gutter gate script could not be checked out from purpusgit/.github main, so PageContentWidth( calls were never checked
             PHONE-EDGE-1 gutter gate~${{ steps.gutter.outcome }}~an added or changed PageContentWidth( call states no gutter: give it an explicit top-level padding: (e.g. EdgeInsets.zero), or padding: null / no padding plus a // gutter: wrapper marker - OR the PR commits .gutter-gate-src
-            SPEED-1 closed-list token~${{ steps.speed_tok.outcome }}~no read token for coding-rules could be minted, so the SPEED-1 closed list could not be read: the caller must pass secrets: inherit
-            SPEED-1 closed-list fetch~${{ steps.speed_list.outcome }}~coding-rules offline-first/closed-list.yaml could not be checked out with the minted token
-            SPEED-1 script fetch~${{ steps.speed_src.outcome }}~the SPEED-1 script could not be checked out from purpusgit/.github main, so spinners and raw writes were never checked
-            SPEED-1 G1 raw spinner, G2 raw write~${{ steps.speed.outcome }}~an added lib/ line adds a raw CircularProgressIndicator, LinearProgressIndicator, CupertinoActivityIndicator or Shimmer (use FirstLoadSkeleton), or a PUT or DELETE straight to an HTTP client (use client_core's Outbox); a network-only file is listed by path in coding-rules offline-first/closed-list.yaml - OR the closed list could not be read (the caller must pass secrets: inherit)
             Translation keys (self)~${{ steps.tk_self_check.outcome }}~a translation key added or changed in this PR is missing from one or more locales in this repo's OWN assets/translations
             Wireframe declared (advisory, not required)~${{ steps.wireframe.outcome }}~this PR changes Dart under lib/ and no wireframe box is ticked in the PR body — a founder-issued directive, recorded here as a loud signal only; ticking it is NOT enforced by this job
         run: |
