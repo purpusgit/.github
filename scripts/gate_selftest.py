@@ -435,6 +435,7 @@ BEHAVIOUR = {
     # SPEED-1 G1/G2 (specs offline-first/spec-ui-speed-gates.md section 4): the workflow only fetches
     # tools/speed_gate/speed_gate.py and the coding-rules closed list, then runs the script, so there is no
     # `run:` predicate to extract. Tested end to end by tools/speed_gate/test_speed_gate.py (separate step).
+    "reusable-security-scan.yml": {"kind": None, "reason": "the nightly report-only scanners (Trivy, Semgrep, Gitleaks, ZAP); the logic is in tools/security_scan/scan.py, tested by tools/security_scan/test_scan.py (separate step), and the workflow only fetches the script and calls it"},
     "reusable-speed-gate.yml": {"kind": None, "reason": "SPEED-1 G1/G2 logic in tools/speed_gate/speed_gate.py, tested by tools/speed_gate/test_speed_gate.py (separate step); the workflow only fetches the script and the closed list and calls it"},
     # ux-wireframe-link (CALM-1 spec 3.3): reads the PR's files, the base manifest and the specs ledger from the API, so there is no `run:`
     # predicate to extract. Logic and fixtures: scripts/wireframe_link.py, tested by scripts/test_wireframe_link.py (separate step).

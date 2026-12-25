@@ -43,6 +43,7 @@ on:
       - 'declarations/table-design.json'
       - 'scripts/**'
       - 'tools/speed_gate/**'
+      - 'tools/security_scan/**'
       - 'taxo-contract/**'
 
   # ── pull_request: NO paths filter. This is load-bearing. ────────────────────
@@ -204,6 +205,10 @@ jobs:
         run: python3 scripts/test_declaration_gate.py
       - name: Run SPEED-1 G1/G2 self-test (temp git repos, no network)
         run: python3 -m pytest tools/speed_gate -q
+
+      # Platform task #32-S7: the nightly security scanners' script (no network, no real secret).
+      - name: Security scan tests
+        run: python3 -m pytest tools/security_scan -q
       - name: Run org_n ratchet self-test (temp git repos, no network)
         run: python3 scripts/test_org_literal_gate.py
       - name: Run table design gate self-test (temp git repos, no network)
