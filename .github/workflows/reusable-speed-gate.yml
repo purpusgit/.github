@@ -6,8 +6,8 @@ name: Reusable — UI speed gates G1, G2 (SPEED-1)
 # specs offline-first/spec-ui-speed-gates.md rev 6.1 section 4. Founder, 7 Dec
 # 2026: block from day one, no warnings. G1 raw spinner, G2 raw write (PUT and
 # DELETE), on the lines a PR adds. The exemptions are coding-rules
-# offline-first/closed-list.yaml; until that file merges the gate passes and
-# says it isn't live yet. Callers pass `secrets: inherit` (the closed list is in
+# offline-first/closed-list.yaml; if it can't be read the gate fails (it
+# never passes as "not live" once a path is given). Callers pass `secrets: inherit` (the closed list is in
 # a private repo).
 
 on:
