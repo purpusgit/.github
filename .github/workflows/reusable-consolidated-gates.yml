@@ -1190,68 +1190,6 @@ jobs:
           fi
           python3 -I "${GITHUB_WORKSPACE}/.gutter-gate-src/scripts/gutter_gate.py" "$BASE_SHA" "$HEAD_SHA"
 
-      # ── SPEED-1 G1/G2 (specs offline-first/spec-ui-speed-gates.md section 4) ───────────
-      # The script comes from this repo's main; the closed list from coding-rules main. No token
-      # means the gate can't tell "file not merged" from "can't read", so the run step fails closed.
-      - name: Read-only token for the SPEED-1 closed list (coding-rules)
-        id: speed_tok
-        if: ${{ inputs.run_speed && github.event_name == 'pull_request' && !contains(format(',{0},', vars.CI_RUSH_SKIP), ',speed-gate,') }}
-        continue-on-error: true
-        uses: actions/create-github-app-token@v2
-        with:
-          app-id: ${{ secrets.ORBIT_BOT_APP_ID }}
-          private-key: ${{ secrets.ORBIT_BOT_PRIVATE_KEY }}
-          owner: purpusgit
-          repositories: coding-rules
-          permission-contents: read
-
-      - name: Fetch the SPEED-1 script
-        id: speed_src
-        if: ${{ inputs.run_speed && github.event_name == 'pull_request' && !contains(format(',{0},', vars.CI_RUSH_SKIP), ',speed-gate,') }}
-        continue-on-error: true
-        uses: actions/checkout@v4
-        with:
-          repository: purpusgit/.github
-          ref: main
-          path: .speed-gate-src
-          sparse-checkout: tools/speed_gate/speed_gate.py
-          sparse-checkout-cone-mode: false
-          persist-credentials: false
-
-      - name: Fetch the SPEED-1 closed list
-        id: speed_list
-        if: ${{ inputs.run_speed && github.event_name == 'pull_request' && !contains(format(',{0},', vars.CI_RUSH_SKIP), ',speed-gate,') && steps.speed_tok.outcome == 'success' }}
-        continue-on-error: true
-        uses: actions/checkout@v4
-        with:
-          repository: purpusgit/coding-rules
-          ref: main
-          token: ${{ steps.speed_tok.outputs.token }}
-          path: .speed-gate-rules
-          sparse-checkout: offline-first/closed-list.yaml
-          sparse-checkout-cone-mode: false
-          persist-credentials: false
-
-      - name: SPEED-1 G1 raw spinner, G2 raw write
-        id: speed
-        if: ${{ inputs.run_speed && github.event_name == 'pull_request' && !contains(format(',{0},', vars.CI_RUSH_SKIP), ',speed-gate,') }}
-        continue-on-error: true
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          TOK: ${{ steps.speed_tok.outcome }}
-          LIST: ${{ steps.speed_list.outcome }}
-        run: |
-          set -euo pipefail
-          if [ "$TOK" != "success" ] || [ "$LIST" != "success" ]; then
-            echo "::error title=SPEED-1::could not read coding-rules offline-first/closed-list.yaml (token $TOK, fetch $LIST). The caller must pass secrets: inherit."
-            exit 1
-          fi
-          if [ -n "$(git ls-files -- '.speed-gate-src/*' '.speed-gate-rules/*')" ]; then
-            echo "::error title=SPEED-1::this PR commits .speed-gate-src or .speed-gate-rules, the paths the gate's own files are checked out to"
-            exit 1
-          fi
-          python3 -I "${GITHUB_WORKSPACE}/.speed-gate-src/tools/speed_gate/speed_gate.py" "$BASE_SHA" "${GITHUB_WORKSPACE}/.speed-gate-rules/offline-first/closed-list.yaml"
-
       # ── WEB-SAFE (founder 2026-11-09) ─────────────────────────────────────────
       # Same shape as G-CENTRAL: the script comes from this repo's main, never from the PR.
       - name: Fetch the WEB-SAFE script
@@ -1521,6 +1459,66 @@ jobs:
 
       # One row per gate step above: label ~ outcome ~ the one-line reason a FAIL means.
       # `outcome` (not `conclusion`) is what continue-on-error preserves.
+      # ── SPEED-1 G1/G2 (specs offline-first/spec-ui-speed-gates.md section 4) ───────────
+      # Placed last, just before Verdict, with no continue-on-error (the no-warn gate refuses new ones):
+      # a failure here fails the job and Verdict (if: always()) still reports the row.
+      # The script comes from this repo's main; the closed list from coding-rules main. No token
+      # means the gate can't tell "file not merged" from "can't read", so the run step fails closed.
+      - name: Read-only token for the SPEED-1 closed list (coding-rules)
+        id: speed_tok
+        if: ${{ inputs.run_speed && github.event_name == 'pull_request' && !contains(format(',{0},', vars.CI_RUSH_SKIP), ',speed-gate,') }}
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ secrets.ORBIT_BOT_APP_ID }}
+          private-key: ${{ secrets.ORBIT_BOT_PRIVATE_KEY }}
+          owner: purpusgit
+          repositories: coding-rules
+          permission-contents: read
+
+      - name: Fetch the SPEED-1 script
+        id: speed_src
+        if: ${{ inputs.run_speed && github.event_name == 'pull_request' && !contains(format(',{0},', vars.CI_RUSH_SKIP), ',speed-gate,') }}
+        uses: actions/checkout@v4
+        with:
+          repository: purpusgit/.github
+          ref: main
+          path: .speed-gate-src
+          sparse-checkout: tools/speed_gate/speed_gate.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Fetch the SPEED-1 closed list
+        id: speed_list
+        if: ${{ inputs.run_speed && github.event_name == 'pull_request' && !contains(format(',{0},', vars.CI_RUSH_SKIP), ',speed-gate,') && steps.speed_tok.outcome == 'success' }}
+        uses: actions/checkout@v4
+        with:
+          repository: purpusgit/coding-rules
+          ref: main
+          token: ${{ steps.speed_tok.outputs.token }}
+          path: .speed-gate-rules
+          sparse-checkout: offline-first/closed-list.yaml
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: SPEED-1 G1 raw spinner, G2 raw write
+        id: speed
+        if: ${{ inputs.run_speed && github.event_name == 'pull_request' && !contains(format(',{0},', vars.CI_RUSH_SKIP), ',speed-gate,') }}
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          TOK: ${{ steps.speed_tok.outcome }}
+          LIST: ${{ steps.speed_list.outcome }}
+        run: |
+          set -euo pipefail
+          if [ "$TOK" != "success" ] || [ "$LIST" != "success" ]; then
+            echo "::error title=SPEED-1::could not read coding-rules offline-first/closed-list.yaml (token $TOK, fetch $LIST). The caller must pass secrets: inherit."
+            exit 1
+          fi
+          if [ -n "$(git ls-files -- '.speed-gate-src/*' '.speed-gate-rules/*')" ]; then
+            echo "::error title=SPEED-1::this PR commits .speed-gate-src or .speed-gate-rules, the paths the gate's own files are checked out to"
+            exit 1
+          fi
+          python3 -I "${GITHUB_WORKSPACE}/.speed-gate-src/tools/speed_gate/speed_gate.py" "$BASE_SHA" "${GITHUB_WORKSPACE}/.speed-gate-rules/offline-first/closed-list.yaml"
+
       - name: Verdict — per-gate summary
         if: always()
         env:
