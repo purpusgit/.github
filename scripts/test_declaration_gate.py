@@ -1599,6 +1599,36 @@ for _rule, _fn in RULE_CHECKS.items():
     setattr(Mutations, f"test_{_rule}_test_fails_when_the_rule_is_broken", _mutation(_rule, _fn))
 
 
+class PlainSensitive(unittest.TestCase):
+    """ENCRYPT E1: new SENSITIVE columns stored plain are listed in the summary, and are never a warning or an error."""
+    COLS = ["id", "org_idfr", "mobile_number", "email_ct", "email_fp", "phone_enc", "phone_hmac", "email_verified", "caste", "title"]
+    SQL = "CREATE TABLE svc.p (\n  " + ",\n  ".join(f"{c} VARCHAR(64)" for c in COLS) + "\n);\n"
+    MARKS = {c: "drop" for c in COLS}
+
+    def judge(self, base=None, **over):
+        e = entry("svc.p", self.COLS, analytics=self.MARKS, sensitive=["caste"], secret_like={"email_ct": "exclude"}, **over)
+        return run({"declarations/data.yaml": data(), **(base or {})}, {"migrations/001.sql": self.SQL, **with_entry(e)}, mode="block")
+
+    def test_only_the_plain_ones_are_listed_and_nothing_fails(self):
+        rep = self.judge(not_sensitive={"email_verified": "a yes or no, not the address"})
+        self.assertEqual(rep.plain_new, ["svc.p.caste", "svc.p.mobile_number"])
+        self.assertEqual(rep.errors, [])
+        self.assertFalse([f for f in rep.findings if "stored plain" in f["msg"]])
+        self.assertIn("- `svc.p.mobile_number`", G.render(rep, "main"))
+
+    def test_an_unanswered_name_hit_is_listed_and_an_empty_reason_is_no_answer(self):
+        for ns in ({}, {"email_verified": ""}):
+            self.assertIn("svc.p.email_verified", self.judge(not_sensitive=ns).plain_new)
+
+    def test_a_column_the_base_already_had_is_not_new(self):
+        rep = self.judge(base={"migrations/000.sql": "CREATE TABLE svc.p (\n  id INT,\n  mobile_number VARCHAR(20)\n);\n"})
+        self.assertNotIn("svc.p.mobile_number", rep.plain_new)
+
+    def test_no_section_when_there_is_nothing_to_say(self):
+        rep = run({"declarations/data.yaml": data()}, {"migrations/001.sql": CREATE_T, **with_entry(T_ENTRY)})
+        self.assertNotIn("stored plain", G.render(rep, "main"))
+
+
 class SecretMatcherMutations(unittest.TestCase):
     def test_a_matcher_that_matches_substrings_fails_the_must_not_match_cases(self):
         naive = lambda n: any(w in n.lower() for w in ("hash", "token", "secret", "password", "salt", "key"))
