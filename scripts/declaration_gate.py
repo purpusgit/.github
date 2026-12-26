@@ -794,31 +794,61 @@ FIELD_NOT = {"type", "ref", "required", "default", "enum", "index", "unique", "v
 RE_FIELD = re.compile(r"^\s{2,}([A-Za-z_]\w*)\s*:\s*(?:\{|\[|String\b|Number\b|Boolean\b|Date\b|Buffer\b|Mixed\b|Map\b|"
                       r"Types\.|Schema\.Types|mongoose\.)")
 RE_SCHEMA_DEF = re.compile(r"\bSchema\s*(?:<[^>]*>)?\s*\(")  # new Schema({...}) / mongoose.Schema(...)
-RE_MODEL = re.compile(r"mongoose\s*\.\s*model\(\s*(?P<a>[^,]+?)\s*,\s*(?P<b>[A-Za-z_][\w.]*)\s*(?:,\s*['\"](?P<c>[^'\"]+)['\"])?\s*\)")
+RE_MODEL = re.compile(r"mongoose\s*\.\s*model\(\s*(?P<a>[^,]+?)\s*,\s*(?P<b>require\(\s*['\"][^'\"]+['\"]\s*\)|[A-Za-z_][\w.]*)\s*(?:,\s*['\"](?P<c>[^'\"]+)['\"])?\s*,?\s*\)")
 RE_COLL = re.compile(r"\.\s*(?:collection|createCollection)\(\s*['\"]([\w.$-]+)['\"]\s*\)")
+
+
+RE_CONST_BLOCK = re.compile(r"\bMongoCollections\s*=\s*(?:Object\.freeze\()?\{(.*?)\n\}|\bclass\s+MongoCollections\s*\{(.*?)\n\}", re.S)
+RE_CONST = re.compile(r"(?m)^\s*(?:static\s+)?(\w+)\s*[:=]\s*['\"]([\w.$-]+)['\"]")
+
+
+def constant_defs(text):
+    """(key, value, offset) of each name in `MongoCollections = { posts: 'posts' }` or
+    `class MongoCollections { static posts = 'posts'; }`."""
+    m = RE_CONST_BLOCK.search(text)
+    if not m:
+        return []
+    g = 1 if m.group(1) is not None else 2
+    return [(c.group(1), c.group(2), m.start(g) + c.start(1)) for c in RE_CONST.finditer(m.group(g))]
 
 
 def mongo_constants(files):
     for path, text in files.items():
-        m = re.search(r"\bMongoCollections\s*=\s*(?:Object\.freeze\()?\{(.*?)\n\}", text, re.S)
-        if m:
-            return {k: v for k, v in re.findall(r"^\s*(\w+)\s*:\s*['\"]([\w.$-]+)['\"]", m.group(1), re.M)}, path
+        found = constant_defs(text)
+        if found:
+            return {k: v for k, v, _ in found}, path
     return {}, None
 
 
+def js_name(files, path, text, expr, consts):
+    """The string behind a name in JS: a literal, `MongoCollections.x` (or any object's `.x` that is one of its keys), or `D.x`
+    where D is require()d from a file holding `x: '...'`. None when it cannot be told."""
+    lit = re.match(r"^['\"`]([\w.$-]+)['\"`]$", expr)
+    if lit:
+        return lit.group(1)
+    mem = re.match(r"^(\w+)\s*(?:\.\s*(\w+)|\[\s*['\"](\w+)['\"]\s*\])$", expr)
+    if not mem:
+        return None
+    obj, key = mem.group(1), mem.group(2) or mem.group(3)
+    if obj != "MongoCollections":
+        target = resolve_schema_file(files, path, text, obj)
+        own = re.search(rf"(?m)^\s*(?:static\s+)?{re.escape(key)}\s*[:=]\s*['\"]([\w.$-]+)['\"]", files.get(target) or "") if target else None
+        if own:
+            return own.group(1)
+    return consts.get(key)
+
+
 def mongo_model_map(files, default_schema):
-    """(schema-file path -> qualified collection names, all collection names, call site -> collection), from every
-    mongoose.model(...) call in the repo."""
+    """(schema-file path -> qualified collection names, all collection names, call site -> collection, model name ->
+    collection), from every mongoose.model(...) call in the repo."""
     consts, _ = mongo_constants(files)
-    out, models, sites = {}, [], {}
+    out, models, sites, by_name = {}, [], {}, {}
     for path, text in files.items():
         if not path.endswith((".js", ".ts")):
             continue
         for m in RE_MODEL.finditer(text):
             a, b, c = m.group("a").strip(), m.group("b"), m.group("c")
-            lit = re.match(r"^['\"]([^'\"]+)['\"]$", a)
-            mem = re.match(r"^\w+\.(\w+)$", a)
-            name = lit.group(1) if lit else consts.get(mem.group(1)) if mem else None
+            name = js_name(files, path, text, a, consts)
             target = resolve_schema_file(files, path, text, b)
             opt = None
             if target:
@@ -829,15 +859,18 @@ def mongo_model_map(files, default_schema):
                 q = f"{default_schema}.{coll}".lower() if default_schema else coll.lower()
                 models.append(q)
                 sites[(path, m.start())] = q
+                if name:
+                    by_name[name] = q
                 out.setdefault(target or path, set()).add(q)
-    return out, set(models), sites
+    return out, set(models), sites, by_name
 
 
 def resolve_schema_file(files, path, text, ident):
+    inline = re.match(r"^require\(\s*['\"]([^'\"]+)['\"]\s*\)$", ident)
     head = ident.split(".")[0]
-    if re.search(rf"\b(?:const|let|var)\s+{re.escape(head)}\s*=\s*new\s+(?:mongoose\.)?Schema\b", text):
+    if not inline and re.search(rf"\b(?:const|let|var)\s+{re.escape(head)}\s*=\s*new\s+(?:mongoose\.)?Schema\b", text):
         return path
-    m = re.search(rf"\b(?:const|let|var)\s+(?:{re.escape(head)}|\{{[^}}]*\b{re.escape(head)}\b[^}}]*\}})\s*=\s*require\(\s*['\"]([^'\"]+)['\"]", text)
+    m = inline or re.search(rf"\b(?:const|let|var)\s+(?:{re.escape(head)}|\{{[^}}]*\b{re.escape(head)}\b[^}}]*\}})\s*=\s*require\(\s*['\"]([^'\"]+)['\"]", text)
     if not m:
         return None
     base = os.path.normpath(os.path.join(os.path.dirname(path), m.group(1)))
@@ -847,11 +880,49 @@ def resolve_schema_file(files, path, text, ident):
     return None
 
 
-def mongoose_events(src, res, ctx):
-    evs = []
-    if src.path.endswith(".indexes.js"):
+RE_JS_COMMENT = re.compile(r"/\*.*?\*/|(?<![:'\"])//[^\n]*", re.S)
+# `model: 'x'`, `model: MongoCollections.x`, `model: x`, the shorthand `model,` and the same for `collection`. A number is an index
+# key (`{ model: 1 }`), never a name.
+RE_MANIFEST = re.compile(r"(?<![\w.$'\"])(?P<k>model|collection)\s*(?::\s*(?P<v>[^\s,}\d][^,}\n]*)|(?=\s*[,}]))")
+RE_ALIAS = r"(?m)^\s*(?:const|let|var)\s+%s\s*=\s*([^;\n]+)"
+
+
+def manifest_events(src, res, ctx):
+    """One event per entry of an index manifest (`{ model, key, options }`), on that entry's own lines. A manifest carries many
+    collections, so its file name names none of them; it is used only when no entry names a model (`[{ nickname: 1 }]`)."""
+    text = RE_JS_COMMENT.sub(lambda m: re.sub(r"[^\n]", " ", m.group(0)), src.text)
+    by_name, evs = ctx.get("model_by_name", {}), []
+
+    def name_of(expr):
+        return js_name(ctx.get("code", {}), src.path, text, expr, ctx.get("constants", {}))
+    for m in RE_MANIFEST.finditer(text):
+        expr = (m.group("v") or m.group("k")).strip()
+        alias = re.search(RE_ALIAS % re.escape(expr), text) if re.fullmatch(r"\w+", expr) else None
+        name = name_of(alias.group(1).strip()) if alias else name_of(expr)
+        coll = None
+        if name:
+            coll = by_name.get(name) or res.qualify(pluralize(name)) if m.group("k") == "model" else res.qualify(name)
+        # the entry is the innermost { } around the name
+        depth, start = 0, m.start()
+        while start > 0 and depth < 1:
+            start -= 1
+            depth += {"{": 1, "}": -1}.get(text[start], 0)
+        depth, end = 0, m.start()
+        while end < len(text) and depth < 1:
+            depth += {"}": 1, "{": -1}.get(text[end], 0)
+            end += 1
+        evs.append(Ev(coll, "index", src.path, src.line(start), src.line(max(end - 1, start)), raw=name or expr))
+        if alias:  # pointing an alias at another collection changes every entry that uses it
+            ln = src.line(alias.start(1))
+            evs.append(Ev(coll, "index", src.path, ln, ln, raw=name or expr))
+    if not evs:
         stem = os.path.basename(src.path)[:-len(".indexes.js")]
         evs.append(Ev(res.qualify(stem), "index", src.path, 1, src.text.count("\n") + 1, raw=stem))
+    return evs
+
+
+def mongoose_events(src, res, ctx):
+    evs = manifest_events(src, res, ctx) if src.path.endswith(".indexes.js") else []
     # field changes in a schema file, mapped to the collection(s) its model registers
     fields = {}
     for m in re.finditer(r"(?m)^.*$", src.text):
@@ -866,11 +937,9 @@ def mongoose_events(src, res, ctx):
             evs.append(Ev(coll, "alter", src.path, min(fields.values()), max(fields.values()), dict(fields),
                           raw=os.path.basename(src.path)))
     # a new MongoCollections constant is a new collection name
-    cm = re.search(r"\bMongoCollections\s*=\s*(?:Object\.freeze\()?\{(.*?)\n\}", src.text, re.S)
-    if cm:
-        for m in re.finditer(r"(?m)^\s*(\w+)\s*:\s*['\"]([\w.$-]+)['\"]", cm.group(1)):
-            ln = src.line(cm.start(1) + m.start())
-            evs.append(Ev(res.qualify(m.group(2)), "create", src.path, ln, ln, raw=m.group(2)))
+    for _, value, at in constant_defs(src.text):
+        ln = src.line(at)
+        evs.append(Ev(ctx.get("model_by_name", {}).get(value) or res.qualify(value), "create", src.path, ln, ln, raw=value))
     # mongoose.model(...) itself: a new or changed model
     for m in RE_MODEL.finditer(src.text):
         coll = ctx.get("model_sites", {}).get((src.path, m.start()))
@@ -1072,9 +1141,12 @@ def p4_adapter(text):
         rp = re.search(r"\breaches_phones\s*:\s*(true|false)", block)
         pf = re.search(r"\bphone_fields\s*:\s*\[([^\]]*)\]", block)
         phone = [x.strip(" '\"") for x in pf.group(1).split(",") if x.strip()] if pf else (None if rp and rp.group(1) == "true" else [])
+        # secret_like: { password: 'exclude' } only: a plain word per column (a `keep` needs a reason and belongs in data.yaml)
+        sm = re.search(r"\bsecret_like\s*:\s*\{([^{}]*)\}", block)
+        secret = {k: v for k, v in re.findall(r"(\w+)\s*:\s*['\"](exclude)['\"]", sm.group(1))} if sm else {}
         tables.append({"table": f"{service}.{m.group(1)}" if service else m.group(1), "scope_class": lit("scope_class"),
                        "placement": lit("placement"), "placement_key": lit("placement_key"), "meaning": lit("meaning"),
-                       "fields": fields, "phone_fields": phone, "secret_like": {}})
+                       "fields": fields, "phone_fields": phone, "secret_like": secret})
     return {"version": 1, "default_schema": service, "schema_paths": SOCIAL_PATHS, "tables": tables}
 
 
@@ -1345,8 +1417,9 @@ class Tree:
                 except ValueError:
                     self.notes.append(f"{p} is not valid JSON; knex table names are unresolved")
         self.res = res = Resolver(dflt, consts, tj)
-        model_map, self.model_names, model_sites = mongo_model_map(code, dflt)
-        ctx = {"model_map": model_map, "model_sites": model_sites, "known": set(known_names) | self.model_names}
+        model_map, self.model_names, model_sites, by_name = mongo_model_map(code, dflt)
+        ctx = {"model_map": model_map, "model_sites": model_sites, "known": set(known_names) | self.model_names,
+               "model_by_name": by_name, "constants": mongo_constants(code)[0], "code": code}
         self.events = {p: extract(Src(p, text_of(p)), kind, res, ctx) for p, kind in self.schema_files.items()}
         # Liquibase `sqlFile`, `include` and `includeAll` name files wherever they live: read them too, followed transitively
         tracked_set, queue, budget = set(tracked), [q for q in self.schema_files if q.endswith((".yaml", ".yml"))], 500
@@ -1369,8 +1442,11 @@ class Tree:
                         break
         self.created, self.cols = build_knowledge(self.events)
         self.created |= self.model_names
+        self.partial = set()  # collections whose schema takes fields from elsewhere (`...shared`, `schema.add(...)`)
         for p, colls in model_map.items():
             text = text_of(p) or ""
+            if re.search(r"(?m)^\s*\.\.\.\w|\bschema\.add\(", RE_JS_COMMENT.sub("", text), re.I):
+                self.partial |= colls
             for coll in colls:
                 for i, line in enumerate(text.split("\n"), 1):
                     fm = RE_FIELD.match(line)
@@ -1466,7 +1542,8 @@ def judge_trees(repo, mode, owners_path, mb, head_text, base_text, calling_repo=
             t = touched.setdefault(ev.table, {"ops": set(), "file": p, "line": ev.line})
             t["ops"].add(ev.op)
         # "auto" is the judged-by-everything mode of a PR that creates data.yaml: most files hold no schema, so no warning
-        if not hit and new.schema_files[p] != "auto" and p not in (DATA, P4, GRANDFATHER):
+        # a manifest names every table it holds, so a change outside its entries (a comment) touches none
+        if not hit and new.schema_files[p] != "auto" and p not in (DATA, P4, GRANDFATHER) and not p.endswith(".indexes.js"):
             rep.add("DC9", "-", "schema path changed, no table found in the changed lines", p, min(lines))
 
     # ── the rules, table by table ────────────────────────────────────────────────────────────────────────
@@ -1539,11 +1616,18 @@ def judge_trees(repo, mode, owners_path, mb, head_text, base_text, calling_repo=
         fields = {str(k).lower() for k in (raw_fields if isinstance(raw_fields, (dict, list)) else [])}
         phone = entry.get("phone_fields")
         cols_known = {c.lower() for c in new.cols.get(t, {})} | (MONGO_IMPLICIT if t in new.model_names else set())
+        # a name with no column anywhere in the repo (a MongoDB collection written without a Mongoose schema): the entry cannot be
+        # checked against the table, so DC3 and DC4 say that once each as a warning, not one error per field
+        # Driver-only collections alone: a Mongoose model whose fields the reader cannot parse keeps its errors.
+        no_schema = not new.cols.get(t) and t not in new.model_names
         has_create = t in new.created
         # DC3: the placement key is `central` or a column of the table after the PR
         key = str(entry.get("placement_key") or "").strip().lower()
         if key and key != "central" and key not in cols_known:
-            if has_create:
+            if no_schema and has_create:
+                rep.add("DC3", t, f"placement_key `{clean(key)}` could not be verified: no schema known for this table", *where,
+                        level="warning")
+            elif has_create:
                 rep.add("DC3", t, f"placement_key `{clean(key)}` is neither `central` nor a column of the table", *where)
             else:
                 rep.add("DC3", t, f"placement_key `{clean(key)}` could not be verified: no CREATE for this table is in the repo",
@@ -1554,10 +1638,16 @@ def judge_trees(repo, mode, owners_path, mb, head_text, base_text, calling_repo=
         for f in (phone or []):
             if str(f).lower() not in fields:
                 rep.add("DC4", t, f"phone_fields names `{clean(f)}`, which is not in fields", *where)
-        if cols_known or has_create:
+        if no_schema and has_create:
+            if fields - cols_known:
+                rep.add("DC4", t, f"no schema known for `{clean(t)}`: its fields could not be checked against columns", *where,
+                        level="warning")
+        elif cols_known or has_create:
             for f in sorted(fields - cols_known):
-                rep.add("DC4", t, f"fields names `{clean(f)}`, which the table does not have", *where,
-                        level=None if has_create else "warning")
+                # a Mongoose field named like a schema option (`type`), or one spread in from another object, cannot be told here
+                unsure = t in new.model_names and (f in FIELD_NOT or t in new.partial)
+                rep.add("DC4", t, f"fields names `{clean(f)}`, which " + ("could not be found in the schema" if unsure else
+                        "the table does not have"), *where, level=None if has_create and not unsure else "warning")
         # DC5 and DC6 on the columns this PR adds
         sl = entry.get("secret_like") or {}
         for c, ln in sorted(added_cols.items()):

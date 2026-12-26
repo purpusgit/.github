@@ -852,6 +852,97 @@ class OtherStacks(unittest.TestCase):
         self.assertEqual(t["mongo_svc.custom_name"], (["alter"], ["flavour"]))  # the schema's collection option wins
         self.assertEqual(t["mongo_svc.audit"], (["create"], []))  # a new MongoCollections constant
 
+    # ── index manifests that hold many collections, in the forms service_mongo_social uses (specs#4348 8083085958) ──
+    MANIFEST_REPO = {
+        "utils.js": "class MongoCollections {\n    static users = 'users';\n    static post_likes = 'post_likes_collection';\n"
+                    "    static jobs = 'job_leases';\n}\nmodule.exports = { MongoCollections };\n",
+        "names.js": "module.exports = Object.freeze({\n    talk_audit: 'talk_audit',\n});\n",
+        "models/schema/user.schema.js": "const S = new Schema({\n  name: {\n    type: String,\n  },\n});\nmodule.exports = S;\n",
+        "models/schema/like.schema.js": "const S = new Schema({\n  owner: {\n    type: String,\n  },\n});\nmodule.exports = S;\n",
+        "models/schema/talk_audit.schema.js": "const S = new Schema({\n  act: {\n    type: String,\n  },\n}, { collection: 'talk_audit' });\nmodule.exports = S;\n",
+        "models/register.js": "const { MongoCollections } = require('../utils');\nconst U = require('./schema/user.schema');\n"
+                              "const D = require('../names');\nmongoose.model(MongoCollections.users, U);\n"
+                              "mongoose.model(\n  MongoCollections.post_likes,\n  require('./schema/like.schema'),\n);\n"
+                              "mongoose.model(D.talk_audit, require('./schema/talk_audit.schema'));\n",
+        "models/indexes/feed.indexes.js":
+            "/** { model: 'not_this', key } is prose */\nconst { MongoCollections } = require('../../utils');\nconst D = require('../../names');\n"
+            "const likes = MongoCollections.post_likes;\nmodule.exports = [\n    { model: MongoCollections.users, key: { name: 1 } },\n"
+            "    { model: likes, key: { owner: 1 }, options: { unique: true } },\n    {\n        model: D.talk_audit,\n        key: { act: 1 },\n    },\n"
+            "    { model: 'follow_pair', key: { a: 1 } },\n];\n"}
+    MANIFEST_CFG = dict(schema_paths=(("models/**/*.js", "mongoose"), ("utils.js", "mongoose")), default_schema="svc")
+
+    def manifest(self, old, new, path="models/indexes/feed.indexes.js"):
+        text = self.MANIFEST_REPO[path]
+        self.assertEqual(text.count(old), 1)
+        return touches(dict(self.MANIFEST_REPO, **{"declarations/data.yaml": data(**self.MANIFEST_CFG)}), {path: text.replace(old, new)})
+
+    def test_a_manifest_touches_the_collection_of_the_changed_entry_only(self):
+        for old, new, table in (("{ name: 1 }", "{ name: -1 }", "svc.users"), ("{ owner: 1 }", "{ owner: -1 }", "svc.post_likes_collections"),
+                                ("{ act: 1 }", "{ act: -1 }", "svc.talk_audit"), ("{ a: 1 }", "{ a: -1 }", "svc.follow_pairs")):
+            with self.subTest(table=table):
+                self.assertEqual(self.manifest(old, new)[1], {table: (["index"], [])})
+
+    def test_a_new_manifest_names_every_collection_in_it_and_never_its_own_file_name(self):
+        base = {k: v for k, v in self.MANIFEST_REPO.items() if "indexes" not in k}
+        _, t = touches(dict(base, **{"declarations/data.yaml": data(**self.MANIFEST_CFG)}),
+                       {"models/indexes/feed.indexes.js": self.MANIFEST_REPO["models/indexes/feed.indexes.js"]})
+        self.assertEqual(sorted(t), ["svc.follow_pairs", "svc.post_likes_collections", "svc.talk_audit", "svc.users"])
+
+    def test_a_manifest_comment_touches_nothing_and_an_unknown_name_is_reported(self):
+        rep, t = self.manifest("is prose", "is still prose")
+        self.assertEqual((t, codes(rep)), ({}, []))
+        rep, t = self.manifest("model: 'follow_pair'", "model: whoKnows()")
+        self.assertEqual((t, codes(rep)), ({}, ["DC9"]))
+        self.assertIn("whoKnows", rep.findings[0]["msg"])
+
+    def test_pointing_a_manifest_alias_at_another_collection_touches_that_collection(self):
+        self.assertEqual(list(self.manifest("likes = MongoCollections.post_likes", "likes = MongoCollections.users")[1]), ["svc.users"])
+
+    def test_a_new_static_constant_is_a_new_collection(self):
+        _, t = self.manifest("}\nmodule", "    static audit = 'audit_rows';\n}\nmodule", "utils.js")
+        self.assertEqual(t, {"svc.audit_rows": (["create"], [])})
+
+    def test_a_collection_with_no_schema_gets_one_warning_per_rule_not_an_error_per_field(self):
+        e = entry("svc.audit_rows", ["who", "what", "at"], placement_key="who")
+        head = {"utils.js": self.MANIFEST_REPO["utils.js"].replace("}\nmodule", "    static audit = 'audit_rows';\n}\nmodule"),
+                "declarations/data.yaml": data([e], **self.MANIFEST_CFG)}
+        rep = run(dict(self.MANIFEST_REPO, **{"declarations/data.yaml": data(**self.MANIFEST_CFG)}), head)
+        got = [f for f in rep.findings if f["rule"] in ("DC3", "DC4")]
+        self.assertEqual([(f["rule"], f["level"], f["table"]) for f in got], [("DC3", "warning", "svc.audit_rows"), ("DC4", "warning", "svc.audit_rows")])
+        self.assertIn("no schema known for `svc.audit_rows`", got[1]["msg"])
+
+    def test_a_wrong_field_is_still_an_error_when_the_schema_is_known(self):
+        e = entry("svc.users", ["name", "nope"])
+        head = {"models/schema/user.schema.js": self.MANIFEST_REPO["models/schema/user.schema.js"].replace("  name:", "  nick: {\n    type: String,\n  },\n  name:"),
+                "declarations/data.yaml": data([e], **self.MANIFEST_CFG)}
+        rep = run(dict(self.MANIFEST_REPO, **{"declarations/data.yaml": data(**self.MANIFEST_CFG)}), head)
+        self.assertIn(("DC4", "error"), [(f["rule"], f["level"]) for f in rep.findings if "nope" in f["msg"]])
+
+    def test_a_model_whose_fields_cannot_be_parsed_keeps_its_error(self):
+        # Only a collection with no model at all is let off: this one has a model, built from a variable the reader cannot follow.
+        text = ("const mongoose = require('mongoose');\nconst { MongoCollections } = require('../../utils');\n"
+                "const s = new mongoose.Schema(sharedShape);\nmodule.exports = mongoose.model(MongoCollections.audit, s);\n")
+        head = {"utils.js": self.MANIFEST_REPO["utils.js"].replace("}\nmodule", "    static audit = 'audit_rows';\n}\nmodule"),
+                "models/schema/audit.schema.js": text,
+                "declarations/data.yaml": data([entry("svc.audit_rows", ["who"], placement_key="who")], **self.MANIFEST_CFG)}
+        rep = run(dict(self.MANIFEST_REPO, **{"declarations/data.yaml": data(**self.MANIFEST_CFG)}), head)
+        self.assertIn(("DC4", "error"), [(f["rule"], f["level"]) for f in rep.findings if f["table"] == "svc.audit_rows"])
+
+    def test_a_field_the_schema_reader_cannot_see_is_a_warning(self):
+        path = "models/schema/like.schema.js"
+        base = dict(self.MANIFEST_REPO, **{"declarations/data.yaml": data(**self.MANIFEST_CFG)})
+        for add, field in (("  type: {\n    type: String,\n  },\n", "type"), ("  ...sharedFields,\n", "resolution")):
+            with self.subTest(field=field):
+                e = entry("svc.post_likes_collections", ["owner", "extra", field], placement_key="owner")
+                text = self.MANIFEST_REPO[path].replace("  owner:", add + "  extra: {\n    type: String,\n  },\n  owner:")
+                rep = run(base, {path: text, "declarations/data.yaml": data([e], **self.MANIFEST_CFG)})
+                self.assertEqual([(f["rule"], f["level"]) for f in rep.findings if f["rule"] == "DC4"], [("DC4", "warning")])
+
+    def test_the_p4_adapter_reads_secret_like(self):
+        p4 = ("module.exports = {\n  service: 'svc',\n  collections: [\n    {\n      collection: 'users',\n      fields: { password: 'x' },\n"
+              "      secret_like: { password: 'exclude', otp: 'keep' },\n    },\n    {\n      collection: 'b',\n      fields: { password: 'x' },\n    },\n  ],\n};\n")
+        self.assertEqual([t["secret_like"] for t in G.p4_adapter(p4)["tables"]], [{"password": "exclude"}, {}])
+
     def test_an_object_literal_in_a_file_with_no_model_is_not_a_collections_fields(self):
         # DC9 "could not resolve the table name `<file>.ts`" on every TS file with an indented `key: {`; the names are the real ones
         # the report-only runs showed (service_orbit_orgs, service_inapp_chat, service_orbit_analytics, 13 Nov).
