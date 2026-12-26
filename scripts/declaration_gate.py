@@ -1618,7 +1618,8 @@ def judge_trees(repo, mode, owners_path, mb, head_text, base_text, calling_repo=
         cols_known = {c.lower() for c in new.cols.get(t, {})} | (MONGO_IMPLICIT if t in new.model_names else set())
         # a name with no column anywhere in the repo (a MongoDB collection written without a Mongoose schema): the entry cannot be
         # checked against the table, so DC3 and DC4 say that once each as a warning, not one error per field
-        no_schema = not new.cols.get(t)
+        # Driver-only collections alone: a Mongoose model whose fields the reader cannot parse keeps its errors.
+        no_schema = not new.cols.get(t) and t not in new.model_names
         has_create = t in new.created
         # DC3: the placement key is `central` or a column of the table after the PR
         key = str(entry.get("placement_key") or "").strip().lower()

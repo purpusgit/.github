@@ -918,6 +918,16 @@ class OtherStacks(unittest.TestCase):
         rep = run(dict(self.MANIFEST_REPO, **{"declarations/data.yaml": data(**self.MANIFEST_CFG)}), head)
         self.assertIn(("DC4", "error"), [(f["rule"], f["level"]) for f in rep.findings if "nope" in f["msg"]])
 
+    def test_a_model_whose_fields_cannot_be_parsed_keeps_its_error(self):
+        # Only a collection with no model at all is let off: this one has a model, built from a variable the reader cannot follow.
+        text = ("const mongoose = require('mongoose');\nconst { MongoCollections } = require('../../utils');\n"
+                "const s = new mongoose.Schema(sharedShape);\nmodule.exports = mongoose.model(MongoCollections.audit, s);\n")
+        head = {"utils.js": self.MANIFEST_REPO["utils.js"].replace("}\nmodule", "    static audit = 'audit_rows';\n}\nmodule"),
+                "models/schema/audit.schema.js": text,
+                "declarations/data.yaml": data([entry("svc.audit_rows", ["who"], placement_key="who")], **self.MANIFEST_CFG)}
+        rep = run(dict(self.MANIFEST_REPO, **{"declarations/data.yaml": data(**self.MANIFEST_CFG)}), head)
+        self.assertIn(("DC4", "error"), [(f["rule"], f["level"]) for f in rep.findings if f["table"] == "svc.audit_rows"])
+
     def test_a_field_the_schema_reader_cannot_see_is_a_warning(self):
         path = "models/schema/like.schema.js"
         base = dict(self.MANIFEST_REPO, **{"declarations/data.yaml": data(**self.MANIFEST_CFG)})
