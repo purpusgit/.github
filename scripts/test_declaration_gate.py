@@ -1769,3 +1769,41 @@ class BinaryAndNonUtf8Files(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=1)
+
+
+class DataYamlBesideP4(unittest.TestCase):
+    """A repo with both declarations/data.yaml and social's p4-collections.js (specs#4437, A2-SOCIAL-A01's ruling 1): the gate
+    reads both. data.yaml's MySQL tables are judged in full; the MongoDB collections stay in view, warnings-only on DC11 to DC14."""
+
+    P4 = ("module.exports = {\n    format: 'social-p4-interim-1',\n    service: 'service_mongo_social',\n    collections: [\n        {\n"
+          "            collection: 'posts',\n            owner_stream: 'x',\n            scope_class: 'org',\n            reaches_phones: false,\n"
+          "            meaning: 'A post.',\n            fields: {\n                _id: 'The id.',\n                identifier: 'The identifier.',\n            },\n        },\n    ],\n};\n")
+    SQL = "CREATE TABLE orbit_social_sync.japa_view_snapshot (\n  id INT NOT NULL,\n  org_idfr INT NULL,\n  name VARCHAR(10)\n);\n"
+
+    def base(self, tables=()):
+        cfg = data(list(tables), schema_paths=(("orbit-social/japa-views/*.sql", "sql"),), default_schema="service_mongo_social")
+        return dict(SOCIAL_FILES, **{"declarations/data.yaml": cfg, "declarations/p4-collections.js": self.P4,
+                                     "orbit-social/models/schema/posts_collection.schema.js": POSTS_BASE_SCHEMA})
+
+    def test_the_mongodb_collections_stay_in_view_beside_data_yaml(self):
+        rep = run(self.base(), {"orbit-social/models/schema/posts_collection.schema.js": POSTS_HEAD_SCHEMA})
+        self.assertEqual(rules(rep, analytics=False), [("DC2", "service_mongo_social.posts")] * 2)
+        self.assertTrue({f["level"] for f in rep.findings if f["rule"] in ANALYTICS_RULES} <= {"warning"})
+
+    def test_data_yaml_tables_are_judged_in_full(self):
+        rep = run(self.base(), {"orbit-social/japa-views/schema.sql": self.SQL})
+        self.assertEqual(rules(rep), [("DC1", "orbit_social_sync.japa_view_snapshot")])
+        e = entry("orbit_social_sync.japa_view_snapshot", ["id", "org_idfr", "name"])
+        rep = run(self.base([e]), {"orbit-social/japa-views/schema.sql": self.SQL})
+        self.assertEqual(rules(rep), [])
+
+    def test_data_yaml_wins_when_both_name_a_table(self):
+        cfg = {"default_schema": "service_mongo_social", "schema_paths": [{"glob": "x/*.sql", "kind": "sql"}],
+               "tables": [{"table": "posts", "meaning": "From data.yaml."}]}
+        out = G.merge_p4(cfg, G.p4_adapter(self.P4))
+        self.assertEqual([(t["table"], t.get("_from_p4", False)) for t in out["tables"]], [("posts", False)])
+        self.assertEqual(out["schema_paths"][0]["glob"], "x/*.sql")
+        self.assertEqual(G.merge_p4({"tables": []}, G.p4_adapter(self.P4))["default_schema"], "service_mongo_social")
+        with self.assertRaises(G.GateError):  # the collections would resolve under the wrong schema
+            G.merge_p4({"default_schema": "orbit_social_sync", "tables": []}, G.p4_adapter(self.P4))
+        self.assertEqual({sp["glob"] for sp in out["schema_paths"][1:]}, {sp["glob"] for sp in G.SOCIAL_PATHS})

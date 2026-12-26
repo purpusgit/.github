@@ -1171,9 +1171,33 @@ def load_cfg(read):
             raise GateError(f"{DATA} is not valid YAML")
         if not isinstance(cfg, dict):
             raise GateError(f"{DATA} must be a mapping with a `tables:` list")
-        return cfg
+        p4 = read(P4)
+        return cfg if p4 is None else merge_p4(cfg, p4_adapter(p4))
     p4 = read(P4)
     return p4_adapter(p4) if p4 is not None else None
+
+
+def merge_p4(cfg, p4cfg):
+    """A repo with both data.yaml and social's interim p4-collections.js (A2-SOCIAL-A01's MySQL tables beside its MongoDB
+    collections, specs#4437): data.yaml's settings and tables, plus the adapter's collections data.yaml does not name and
+    social's mongoose schema paths. An adapter table carries `_from_p4`, so DC11 to DC14 stay warnings on it, as they are
+    when p4-collections.js is the only file; data.yaml's own tables are judged in full."""
+    out = dict(cfg)
+    svc = str(p4cfg.get("default_schema") or "").lower()
+    dflt = str(cfg.get("default_schema") or svc).lower()
+    if svc and dflt != svc:
+        # mongoose names collections without a schema, so they resolve under default_schema: it must be social's service,
+        # and the MySQL tables are written in full (orbit_social_sync.japa_view_snapshot)
+        raise GateError(f"{DATA} beside {P4}: default_schema must be `{svc}` (the collections' service), not `{dflt}`; "
+                        "write the MySQL tables with their schema")
+    out["default_schema"] = dflt
+    named = {norm_table(e["table"], dflt) for e in (cfg.get("tables") or []) if isinstance(e, dict) and e.get("table")}
+    extra = [dict(e, _from_p4=True) for e in p4cfg["tables"] if norm_table(e["table"], dflt) not in named]
+    out["tables"] = list(cfg.get("tables") or []) + extra
+    paths = list(cfg.get("schema_paths") or [])
+    globs = {(sp if isinstance(sp, str) else sp.get("glob")) for sp in paths}
+    out["schema_paths"] = paths + [sp for sp in SOCIAL_PATHS if sp["glob"] not in globs]
+    return out
 
 
 def norm_table(name, default_schema):
@@ -1691,7 +1715,8 @@ def judge_trees(repo, mode, owners_path, mb, head_text, base_text, calling_repo=
     for t in sorted(in_scope):
         has_create = t in new.created
         schema_cols = {c.lower() for c in new.cols.get(t, {})} - MONGO_IMPLICIT
-        judge_marks(rep, t, entries[t], base_entries.get(t), schema_cols, has_create, t in listed, strict, cap,
+        judge_marks(rep, t, entries[t], base_entries.get(t), schema_cols, has_create, t in listed, strict,
+                    cap or bool(entries[t].get("_from_p4")),
                     (touched[t]["file"], touched[t]["line"]) if t in touched else (DATA, None))
 
     # ── DC10: DDL or a collection call outside schema_paths and exclude_paths ───────────────────────────
