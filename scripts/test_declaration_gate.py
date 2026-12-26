@@ -1807,3 +1807,32 @@ class DataYamlBesideP4(unittest.TestCase):
         with self.assertRaises(G.GateError):  # the collections would resolve under the wrong schema
             G.merge_p4({"default_schema": "orbit_social_sync", "tables": []}, G.p4_adapter(self.P4))
         self.assertEqual({sp["glob"] for sp in out["schema_paths"][1:]}, {sp["glob"] for sp in G.SOCIAL_PATHS})
+
+
+class PathDefaultSchema(unittest.TestCase):
+    """A schema_paths entry may name its own default_schema (specs#681 8093182846, A2-ITB-A01): a tenant changelog names no
+    schema by rule, so its unqualified names resolve to org_n, not to the repo's default_schema."""
+
+    ALTER = "ALTER TABLE organization ADD COLUMN drive_quota_mb INT NULL;\n"
+    BASE_SQL = "CREATE TABLE organization (\n  id INT NOT NULL,\n  org_idfr INT NULL\n);\n"
+
+    def cfg(self, tables, per_path=True):
+        paths = ([{"glob": "db/changelog/tenant/*.sql", "kind": "sql", "default_schema": "org_n"}] if per_path else []) + \
+            [{"glob": "db/changelog/**/*.sql", "kind": "sql"}]
+        return yaml.safe_dump({"version": 1, "default_schema": "meta", "schema_paths": paths, "tables": tables}, sort_keys=False)
+
+    def test_tenant_files_resolve_under_their_own_schema(self):
+        meta = entry("meta.organization", ["id", "org_idfr"])
+        tenant = entry("org_n.organization", ["id", "org_idfr", "drive_quota_mb"])
+        base = {"declarations/data.yaml": self.cfg([meta, tenant]), "db/changelog/tenant/0000-baseline.sql": self.BASE_SQL}
+        rep = run(base, {"db/changelog/tenant/0004-drive.sql": self.ALTER})
+        self.assertEqual([t for _, t in rules(rep)], [])  # judged against org_n.organization, which declares the column
+        base_old = dict(base, **{"declarations/data.yaml": self.cfg([meta, tenant], per_path=False)})
+        rep = run(base_old, {"db/changelog/tenant/0004-drive.sql": self.ALTER})
+        self.assertIn("meta.organization", [t for _, t in rules(rep)])  # without it: read as meta, as reported
+
+    def test_a_bad_default_schema_fails_closed(self):
+        bad = yaml.safe_dump({"version": 1, "default_schema": "meta", "tables": [],
+                              "schema_paths": [{"glob": "db/*.sql", "kind": "sql", "default_schema": "org n; drop"}]})
+        with self.assertRaises(G.GateError):
+            run({"declarations/data.yaml": bad}, {"db/1.sql": self.ALTER})
