@@ -1435,7 +1435,7 @@ class Tree:
     """What the gate knows about one tree (the PR's head, or its merge base): its schema files, the events in them,
     the tables created and each table's columns."""
 
-    def __init__(self, tracked, links, text_of, kind_of, dflt, known_names, exclude_paths):
+    def __init__(self, tracked, links, text_of, kind_of, dflt, known_names, exclude_paths, schema_of=None):
         # a symlink's content is its target's name: it is never read as a schema file, and the caller reports it
         self.symlinks = sorted(p for p in tracked if p in links and kind_of(p))
         self.schema_files = {p: kind_of(p) for p in tracked if kind_of(p) and p not in links and text_of(p) is not None}
@@ -1453,10 +1453,17 @@ class Tree:
                 except ValueError:
                     self.notes.append(f"{p} is not valid JSON; knex table names are unresolved")
         self.res = res = Resolver(dflt, consts, tj)
+        # a schema_paths entry may name its own default_schema (a tenant changelog names no schema, by rule): its files resolve
+        # an unqualified name there, every other file under the repo's default_schema
+        by_schema = {}
+
+        def res_for(path):
+            s = schema_of(path) if schema_of else None
+            return by_schema.setdefault(s, Resolver(s, consts, tj)) if s else res
         model_map, self.model_names, model_sites, by_name = mongo_model_map(code, dflt)
         ctx = {"model_map": model_map, "model_sites": model_sites, "known": set(known_names) | self.model_names,
                "model_by_name": by_name, "constants": mongo_constants(code)[0], "code": code}
-        self.events = {p: extract(Src(p, text_of(p)), kind, res, ctx) for p, kind in self.schema_files.items()}
+        self.events = {p: extract(Src(p, text_of(p)), kind, res_for(p), ctx) for p, kind in self.schema_files.items()}
         # Liquibase `sqlFile`, `include` and `includeAll` name files wherever they live: read them too, followed transitively
         tracked_set, queue, budget = set(tracked), [q for q in self.schema_files if q.endswith((".yaml", ".yml"))], 500
         while queue and budget:
@@ -1471,7 +1478,7 @@ class Tree:
                     for f in found:
                         kind = "liquibase" if f.endswith((".yaml", ".yml")) else "sql"
                         self.schema_files[f] = kind
-                        self.events[f] = extract(Src(f, text_of(f)), kind, res, ctx)
+                        self.events[f] = extract(Src(f, text_of(f)), kind, res_for(f), ctx)
                         if kind == "liquibase":
                             queue.append(f)
                     if found:
@@ -1544,9 +1551,19 @@ def judge_trees(repo, mode, owners_path, mb, head_text, base_text, calling_repo=
                 return sp.get("kind", "auto")
         return None
 
+    def schema_of(path):
+        """The default_schema of the first schema_paths entry whose glob matches, or None (the repo's default_schema)."""
+        for sp in schema_paths:
+            if glob_re(sp.get("glob", "")).match(path):
+                s = str(sp.get("default_schema") or "").strip().lower()
+                if s and not re.fullmatch(r"[a-z_][\w$]*", s):
+                    raise GateError(f"schema_paths entry `{clean(sp.get('glob'), 80)}`: default_schema `{clean(s, 60)}` is not a schema name")
+                return s or None
+        return None
+
     known = set(base_entries)  # a collection name is "new" when the base did not know it
-    new = Tree(tracked, links, head_text, kind_of, dflt, known, exclude_paths)
-    old = Tree(base_tracked, base_links, base_text, kind_of, dflt, known, exclude_paths)
+    new = Tree(tracked, links, head_text, kind_of, dflt, known, exclude_paths, schema_of)
+    old = Tree(base_tracked, base_links, base_text, kind_of, dflt, known, exclude_paths, schema_of)
     rep.notes += new.notes
     for p in new.symlinks:
         rep.add("DC9", "-", "schema files must not be symlinks: a link's content is its target, which is not judged here", p,
