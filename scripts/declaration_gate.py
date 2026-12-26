@@ -91,6 +91,17 @@ def sensitive_hit(name):
     return next((p for p in str(name).lower().split("_") if p in SENSITIVE_PARTS), None)
 
 
+def stored_plain(name, entry):
+    """A SENSITIVE column (listed under sensitive:, or a name hit nobody answered in not_sensitive:) whose name does not say
+    it is stored encrypted: `_ct` or `_enc` is the value, `_fp` or `_hmac` its keyed index (ENCRYPT, specs platform/security).
+    A plain `_hash` counts as plain: a phone or an email behind an unkeyed hash can be guessed."""
+    c, ns = str(name).lower(), entry.get("not_sensitive")
+    if c.endswith(("_ct", "_enc", "_fp", "_hmac")):
+        return False
+    answered = isinstance(ns, dict) and any(str(k).lower() == c and str(v or "").strip() for k, v in ns.items())
+    return c in col_names(entry.get("sensitive")) or bool(sensitive_hit(c) and not answered)
+
+
 def col_names(value):
     """Lowercase column names from a list, a mapping's keys or a single string; anything else is empty."""
     if isinstance(value, dict):
@@ -1201,6 +1212,7 @@ class Report:
         self.mode, self.findings = mode, []
         self.touched, self.added, self.secret_new, self.excluded, self.foreign, self.inventory, self.notes = {}, {}, [], [], [], [], []
         self.removable, self.mongo, self.unmasked = [], False, []
+        self.plain_new = []  # ENCRYPT E1: new SENSITIVE columns stored plain. Summary only: neither a warning nor an error
         self.inventory_other, self.inventory_unknown = {}, []  # defined here but owned by another repo (owner -> tables); no owner in owners.yaml  # dropped tables whose entry can go; a Mongo inventory caveat; tables only the unmasked scan found
         self.marks, self.grandfather = {}, ""  # DC11 to DC14: table -> (marked, fields, on the list); the list's state in words
 
@@ -1651,6 +1663,8 @@ def judge_trees(repo, mode, owners_path, mb, head_text, base_text, calling_repo=
         # DC5 and DC6 on the columns this PR adds
         sl = entry.get("secret_like") or {}
         for c, ln in sorted(added_cols.items()):
+            if stored_plain(c, entry):
+                rep.plain_new.append(f"{t}.{c}")
             if is_secret_like(c):
                 d = decision(sl, c)
                 rep.secret_new.append({"table": t, "col": c, "decision": d})
@@ -1766,6 +1780,12 @@ def render(rep, base_ref):
         if ex:
             out += ["", "Hand these `exclude` columns to OFFLINE-01 for the pipeline's column exclude list: " +
                     ", ".join(f"`{esc(s['table'])}.{esc(s['col'])}`" for s in ex)]
+    if rep.plain_new:
+        out += ["", "### New sensitive columns stored plain (report only, never fails)", "",
+                "Sensitive by name or by `sensitive:`, and not named `_ct` or `_enc` (encrypted) or `_fp` or `_hmac` (a keyed index). Encrypt "
+                "it through the data door (specs platform/security/spec-org-personal-data-encryption.md), or say why it isn't "
+                "sensitive under `not_sensitive:`.", ""]
+        out += [f"- `{esc(c)}`" for c in rep.plain_new]
     if rep.foreign:
         out += ["", "### Changes to tables another repo owns (hand to the owner)", ""]
         out += [f"- `{esc(f['table'])}`, owner `{esc(f['owner'])}`" +
