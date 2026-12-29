@@ -7,16 +7,24 @@
   "engine": "42d3d75a56efe1a2e9902f52dc8006099c45d937",
   "dart": "3.11.5"
  },
- "lock_sha256": "96d4929cc87c5b4533d4dcf5ec7c6272f8d4b5daaf7da61a285575edf9116ea7",
+ "lock_sha256": "dea89ab6e7a2d5aa9fc723b36144768bd5d3f0d8a27e403b03129388de5ba94a",
  "env_sha256": "88ccaf1d213908ad97a92517dfd36c0ab9540bb1a440c8599a008eb8d766f808",
  "suite_sha256": "22eaa54b5cb84ddf873687f9cde0f510a6fd9cf29bd88dab255d3b7aade623b0",
  "command": "flutter test --reporter json",
+ "lock_siblings_sha256": "ebd063da883e0513964912e6fb40afe3739c6016ecc3f38e666ddd1c9b77032d",
+ "siblings": {
+  "orbit_client_core": "5a9c8aa5b89d0445b48ca8933cd77266cbf83c72",
+  "orbit_inapp_purchase": "9b5c7688f0ed7ae1c742d5ba6671faa6bf9b20ed",
+  "orbit_nlq": "b5daf1f4e86ded607875cf9433cbd1b1c6ce9e2e",
+  "pkg_orbit_events": "fe2b1ca6b75574fa401c7cae68ad25d5f42bc7d1"
+ },
+ "resolved_at": 1798548865,
  "head_sha": "2912c74a458f061ce98ee77d5a524cceb0a7a428",
  "base_sha": "2e04edc574e24e650422002d61f990e607f94a8a",
  "passed": 6658,
  "skipped": 54,
- "seconds": 1266,
+ "seconds": 1172,
  "files": 549,
- "wrapper_sha": "e93f398a82e7ae9de6aa30e193ed25cd6bc9a3674f9e1eccab6cafa022eff585",
- "key": "2a4209f71e8339e62721e5c05ac1d9d1f98d7b8b9391b8a2288f65ec7d6661f9"
+ "wrapper_sha": "3ff696614a23a86555ad0ad14f6530b7a78c716669640ad57fb9c690b609174d",
+ "key": "2f850c670b21f39247b2a94497c24f9ab7841db9e65c93af70811edfec063348"
 }
