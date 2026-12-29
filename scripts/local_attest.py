@@ -130,6 +130,50 @@ def fields(root, tree):
     }
 
 
+# LOCK-SIBLINGS-1 (A2-PLATFORM-00, 29 Dec 2026). A package that doesn't commit its pubspec.lock resolves our own packages
+# from their `cwb` tip. When one of them merged between the session's `pub get` and CI's, the two locks differed in that
+# one commit, and a 15-minute passing run was refused (pkg_orbit_japa#1499, 29 Dec: client core merged 8 times in 40
+# minutes). Such a run is accepted when everything else in the lock is the same and it is recent: the same
+# rule as for the PR's own base, whose merges stopped voiding an attestation on 26 Nov. CI still analyzes and
+# spot-checks the PR against the newest sibling commits. A committed lock, and any published package, must match exactly.
+SIBLING_URL = re.compile(r"github\.com[:/]purpusgit/", re.I)
+SIBLING_MAX_AGE = 3 * 3600
+
+
+def lock_tracked(root):
+    return subprocess.run(["git", "ls-files", "--error-unmatch", "pubspec.lock"], cwd=root, capture_output=True).returncode == 0
+
+
+def sibling_lock(root):
+    """(sha256 of pubspec.lock without the resolved commits of our own git packages, {package: commit})."""
+    keep, refs = [], {}
+    text = open(os.path.join(root, "pubspec.lock"), encoding="utf-8").read()
+    for block in re.split(r"(?m)^(?=  \S)", text):  # one block for each package
+        m = re.search(r'(?m)^\s+resolved-ref: "?([0-9a-f]{40})"?\s*$', block)
+        if m and SIBLING_URL.search(block) and re.search(r"(?m)^\s+source: git\s*$", block):
+            refs[block.split(":", 1)[0].strip()] = m.group(1)
+            block = block[:m.start(1)] + "SIBLING" + block[m.end(1):]
+        keep.append(block)
+    return hashlib.sha256("".join(keep).encode()).hexdigest(), refs
+
+
+def mismatch(a, have, root, now=None):
+    """The first field of attestation [a] that differs from CI's own [have], or None when it can be used."""
+    have = dict(have)
+    if a.get("lock_sha256") != have["lock_sha256"] and a.get("lock_siblings_sha256") and not lock_tracked(root):
+        age = (time.time() if now is None else now) - (a.get("resolved_at") or 0)
+        loose, refs = sibling_lock(root)
+        if a["lock_siblings_sha256"] == loose and -300 <= age <= SIBLING_MAX_AGE:
+            was = a.get("siblings") or {}
+            print("LOCK-SIBLINGS-1: only our own packages moved since the session's run: "
+                  + ", ".join(f"{n} {str(was.get(n))[:7]} -> {r[:7]}" for n, r in sorted(refs.items()) if was.get(n) != r))
+            have["lock_sha256"] = a["lock_sha256"]
+    for k in ("version", "code_sha256", "sdk", "lock_sha256", "env_sha256", "suite_sha256", "command"):
+        if a.get(k) != have[k]:
+            return k
+    return None if a.get("key") == key_of(have) else "key"
+
+
 def key_of(f):
     return hashlib.sha256(json.dumps({k: f[k] for k in ("code_sha256", "sdk", "lock_sha256", "env_sha256", "suite_sha256", "command")}, sort_keys=True).encode()).hexdigest()
 
@@ -158,6 +202,9 @@ def session(base):
         sh(["flutter", "pub", "get", "--no-example"], cwd=work)
         lock_drift(work)
         f = fields(work, tree)
+        if not lock_tracked(work):
+            f["lock_siblings_sha256"], f["siblings"] = sibling_lock(work)
+            f["resolved_at"] = int(time.time())
         os.makedirs(STATE_DIR, exist_ok=True)
         fenv = fixed_env(work)
         # The flaky guard counts runs of this tree under THIS test env only: a run under another env
@@ -204,8 +251,7 @@ def lock_drift(work):
 
     The attestation hashes the lock this run resolved, while CI hashes the committed one, so the PR could never match:
     the session used to run the whole suite and then fail on `lock_sha256`. A lock that isn't committed is fine."""
-    tracked = subprocess.run(["git", "ls-files", "--error-unmatch", "pubspec.lock"], cwd=work, capture_output=True).returncode == 0
-    if not tracked:
+    if not lock_tracked(work):
         return
     if subprocess.run(["git", "diff", "--quiet", "--", "pubspec.lock"], cwd=work).returncode != 0:
         sys.exit("local_attest: not attested: `flutter pub get` rewrote the committed pubspec.lock, so CI's lock would "
@@ -214,43 +260,43 @@ def lock_drift(work):
 
 
 def parse_report(path):
+    """Counts from the JSON reporter. Returns passed, failed, skipped, loaded suite paths, failure names, load errors."""
+    names, suites, skipped_ids = {}, {}, set()
     passed = failed = skipped = errors = 0
-    loaded, names, tests = set(), [], {}
-    suites = {}
+    bad = []
     for line in open(path, encoding="utf-8", errors="replace"):
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
         try:
             e = json.loads(line)
         except ValueError:
             continue
         t = e.get("type")
         if t == "suite":
-            suites[e["suite"]["id"]] = e["suite"].get("path")
+            p = e["suite"].get("path") or ""
+            suites[e["suite"]["id"]] = p
         elif t == "testStart":
-            tests[e["test"]["id"]] = e["test"]
-        elif t == "error":
-            errors += 1
-            names.append(tests.get(e.get("testID"), {}).get("name", "?") + " (error)")
-        elif t == "testDone" and not e.get("hidden"):
-            tt = tests.get(e["testID"], {})
-            p = suites.get(tt.get("suiteID"))
-            if p:
-                loaded.add(os.path.relpath(p, os.getcwd()) if os.path.isabs(p) else p)
+            names[e["test"]["id"]] = (e["test"]["name"], e["test"].get("suiteID"))
+        elif t == "testDone":
+            if e.get("hidden"):
+                continue
             if e.get("skipped"):
                 skipped += 1
             elif e.get("result") == "success":
                 passed += 1
             else:
                 failed += 1
-                names.append(tt.get("name", "?"))
-    # suite paths can be absolute: normalise to test/...
-    norm = set()
-    for p in loaded:
-        i = p.replace(os.sep, "/").find("test/")
-        norm.add(p[i:] if i >= 0 else p)
-    return passed, failed, skipped, norm, names, errors
+                n, s = names.get(e["testID"], ("?", None))
+                bad.append(f"{suites.get(s, '?')}: {n}")
+        elif t == "error" and e.get("isFailure") is False:
+            errors += 1
+    here = os.path.dirname(os.path.dirname(path))
+    loaded = {os.path.relpath(p, here).replace(os.sep, "/") if os.path.isabs(p) else p for p in suites.values() if p}
+    return passed, failed, skipped, loaded, bad, errors
 
 
-# ---------------------------------------------------------------- ci-check mode
+# ---------------------------------------------------------------- CI mode
 def gh(url, token, method="GET", data=None):
     req = urllib.request.Request(url, method=method, data=json.dumps(data).encode() if data else None,
                                  headers={"Authorization": "Bearer " + token, "Accept": "application/vnd.github+json"})
@@ -304,10 +350,10 @@ def ci_check():
         with urllib.request.urlopen(f"https://raw.githubusercontent.com/purpusgit/.github/local-attest/att/{name}/{have_code}.json", timeout=20) as r:
             a = json.load(r)
         have = fields(root, tree)
-        bad = [k for k in ("version", "code_sha256", "sdk", "lock_sha256", "env_sha256", "suite_sha256", "command") if a.get(k) != have[k]]
-        if not bad and a.get("key") == key_of(have):
+        bad = mismatch(a, have, root)
+        if not bad:
             return out(True, f"{a.get('passed')} passed in the session, same tree/SDK/deps/env/suite (att/{name}/{have_code[:12]})")
-        return out(False, f"`{bad[0] if bad else 'key'}` differs from the posted attestation")
+        return out(False, f"`{bad}` differs from the posted attestation")
     except urllib.error.HTTPError as e:
         if e.code != 404:
             return out(False, f"could not read the attestation store ({e.code})")
@@ -336,11 +382,9 @@ def ci_check():
     except Exception:
         return out(False, "the attestation comment has no readable JSON")
     have = fields(root, tree)
-    for k in ("version", "code_sha256", "sdk", "lock_sha256", "env_sha256", "suite_sha256", "command"):
-        if a.get(k) != have[k]:
-            return out(False, f"`{k}` differs (attested {str(a.get(k))[:16]}, CI {str(have[k])[:16]})")
-    if a.get("key") != key_of(have):
-        return out(False, "key mismatch")
+    bad = mismatch(a, have, root)
+    if bad:
+        return out(False, f"`{bad}` differs (attested {str(a.get(bad))[:16]}, CI {str(have.get(bad))[:16]})")
     try:
         st = gh(f"{api}/commits/{pr['head']['sha']}/statuses?per_page=100", token)
         if not any(s.get("context") == "local-attest/v1" and s.get("state") == "success" and a["key"][:16] in (s.get("description") or "") for s in st):
