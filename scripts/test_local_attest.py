@@ -58,7 +58,7 @@ LOCK = """packages:
     description:
       path: "."
       ref: cwb
-      resolved-ref: "%s"
+      resolved-ref: %s
       url: "git@github.com:purpusgit/pkg_orbit_client_core.git"
     source: git
     version: "%s"
@@ -67,7 +67,7 @@ LOCK = """packages:
     description:
       path: "."
       ref: main
-      resolved-ref: "%s"
+      resolved-ref: %s
       url: "https://github.com/someone/other_git.git"
     source: git
     version: "1.0.0"
@@ -76,23 +76,29 @@ sdks:
 """
 
 
+def pub(sha):
+    """As pub writes a commit: quoted only when it starts with a digit."""
+    return '"%s"' % sha if sha[0].isdigit() else sha
+
+
 def lock(http="1.6.0", core="a" * 40, core_v="0.0.1", other="b" * 40):
-    return LOCK % ("c" * 64, http, core, core_v, other)
+    return LOCK % ("c" * 64, http, pub(core), core_v, pub(other))
 
 
 class LockSiblings(unittest.TestCase):
     """A sibling package that merged between the session's run and CI's doesn't void the run; anything else does."""
     NOW = 1_800_000_000
 
-    def check(self, ci_lock, age=1200, commit=False, **over):
-        d = repo(lock() if commit else None)
+    def check(self, ci_lock, age=1200, commit=False, ran=None, **over):
+        ran = ran or lock()
+        d = repo(ran if commit else None)
         L.sdk, keep = (lambda root: {"framework": "f", "engine": "e", "dart": "3"}), L.sdk
         try:
             path = os.path.join(d, "pubspec.lock")
-            open(path, "w").write(lock())
+            open(path, "w").write(ran)
             tree = L.sh(["git", "rev-parse", "HEAD^{tree}"], cwd=d)
             a = L.fields(d, tree)
-            a["lock_siblings_sha256"], a["siblings"] = L.sibling_lock(d)
+            a["siblings"] = L.sibling_lock(d)[1]
             a["resolved_at"] = self.NOW - age
             a["key"] = L.key_of(a)
             a.update(over)
@@ -106,6 +112,21 @@ class LockSiblings(unittest.TestCase):
 
     def test_only_a_sibling_commit_moved(self):
         self.assertIsNone(self.check(lock(core="d" * 40)))
+
+    def test_the_quotes_pub_adds_before_a_digit(self):
+        # 29 Dec, pkg_orbit_japa#1501: client core went from "5a9c8aa..." (quoted) to b8fc098... (not quoted).
+        five, bee = "5a9c8aa5b89d0445b48ca8933cd77266cbf83c72", "b8fc098e618294ede9271ebcc43eec3ec98811cf"
+        for was, now in ((five, bee), (bee, five), (five, "9" * 40), (bee, "a" * 40)):
+            self.assertIsNone(self.check(lock(core=now), ran=lock(core=was)), (was[:7], now[:7]))
+            self.assertEqual(self.check(lock(core=now, http="1.6.1"), ran=lock(core=was)), "lock_sha256")
+
+    def test_a_commit_the_session_did_not_test(self):
+        self.assertEqual(self.check(lock(core="d" * 40), siblings={"orbit_client_core": "e" * 40}), "lock_sha256")
+        self.assertEqual(self.check(lock(core="d" * 40), siblings={"orbit_client_core": "not a commit"}), "lock_sha256")
+
+    def test_our_address_anywhere_but_the_url_line_does_not_count(self):
+        ours = lambda sha: lock(other=sha).replace('path: "."', 'path: "github.com/purpusgit/x"')
+        self.assertEqual(self.check(ours("d" * 40), ran=ours("b" * 40)), "lock_sha256")
 
     def test_not_after_three_hours(self):
         self.assertEqual(self.check(lock(core="d" * 40), age=3 * 3600 + 1), "lock_sha256")
@@ -123,7 +144,7 @@ class LockSiblings(unittest.TestCase):
         self.assertEqual(self.check(lock(core="d" * 40), commit=True), "lock_sha256")
 
     def test_an_attestation_from_the_old_script(self):
-        self.assertEqual(self.check(lock(core="d" * 40), lock_siblings_sha256=None), "lock_sha256")
+        self.assertEqual(self.check(lock(core="d" * 40), siblings=None), "lock_sha256")
 
     def test_other_fields_still_count(self):
         self.assertEqual(self.check(lock(core="d" * 40), suite_sha256="0" * 64), "suite_sha256")

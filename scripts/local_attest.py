@@ -133,10 +133,11 @@ def fields(root, tree):
 # LOCK-SIBLINGS-1 (A2-PLATFORM-00, 29 Dec 2026). A package that doesn't commit its pubspec.lock resolves our own packages
 # from their `cwb` tip. When one of them merged between the session's `pub get` and CI's, the two locks differed in that
 # one commit, and a 15-minute passing run was refused (pkg_orbit_japa#1499, 29 Dec: client core merged 8 times in 40
-# minutes). Such a run is accepted when everything else in the lock is the same and it is recent: the same
-# rule as for the PR's own base, whose merges stopped voiding an attestation on 26 Nov. CI still analyzes and
-# spot-checks the PR against the newest sibling commits. A committed lock, and any published package, must match exactly.
-SIBLING_URL = re.compile(r"github\.com[:/]purpusgit/", re.I)
+# minutes). Such a run is accepted when it is recent and CI's lock, with the session's sibling commits put back, is
+# byte for byte the lock the session tested: the same rule as for the PR's own base, whose merges stopped voiding an
+# attestation on 26 Nov. CI still analyzes and spot-checks the PR against the newest sibling commits. A committed lock,
+# and any published package, must match exactly.
+SIBLING_URL = re.compile(r'(?mi)^\s+url: "?(?:(?:ssh://)?git@|https://)github\.com[:/]purpusgit/[^"\s]+"?\s*$')
 SIBLING_MAX_AGE = 3 * 3600
 
 
@@ -144,15 +145,22 @@ def lock_tracked(root):
     return subprocess.run(["git", "ls-files", "--error-unmatch", "pubspec.lock"], cwd=root, capture_output=True).returncode == 0
 
 
-def sibling_lock(root):
-    """(sha256 of pubspec.lock without the resolved commits of our own git packages, {package: commit})."""
+def pub_yaml(sha):
+    """[sha] as pub writes it in a lock: quoted only when it starts with a digit (pub's _unquotableYamlString)."""
+    return sha if re.match(r"[a-z]", sha) else f'"{sha}"'
+
+
+def sibling_lock(root, was=None):
+    """(sha256 of pubspec.lock with the commits in [was] put back for our own git packages, {package: its commit now})."""
     keep, refs = [], {}
     text = open(os.path.join(root, "pubspec.lock"), encoding="utf-8").read()
     for block in re.split(r"(?m)^(?=  \S)", text):  # one block for each package
-        m = re.search(r'(?m)^\s+resolved-ref: "?([0-9a-f]{40})"?\s*$', block)
+        m = re.search(r'(?m)^\s+resolved-ref: ("?([0-9a-f]{40})"?)[ \t]*$', block)
         if m and SIBLING_URL.search(block) and re.search(r"(?m)^\s+source: git\s*$", block):
-            refs[block.split(":", 1)[0].strip()] = m.group(1)
-            block = block[:m.start(1)] + "SIBLING" + block[m.end(1):]
+            name = block.split(":", 1)[0].strip()
+            refs[name] = m.group(2)
+            if re.fullmatch(r"[0-9a-f]{40}", str((was or {}).get(name))):
+                block = block[:m.start(1)] + pub_yaml(was[name]) + block[m.end(1):]
         keep.append(block)
     return hashlib.sha256("".join(keep).encode()).hexdigest(), refs
 
@@ -160,11 +168,11 @@ def sibling_lock(root):
 def mismatch(a, have, root, now=None):
     """The first field of attestation [a] that differs from CI's own [have], or None when it can be used."""
     have = dict(have)
-    if a.get("lock_sha256") != have["lock_sha256"] and a.get("lock_siblings_sha256") and not lock_tracked(root):
+    if a.get("lock_sha256") != have["lock_sha256"] and a.get("siblings") and not lock_tracked(root):
         age = (time.time() if now is None else now) - (a.get("resolved_at") or 0)
-        loose, refs = sibling_lock(root)
-        if a["lock_siblings_sha256"] == loose and -300 <= age <= SIBLING_MAX_AGE:
-            was = a.get("siblings") or {}
+        was = a["siblings"]
+        tested, refs = sibling_lock(root, was)
+        if a.get("lock_sha256") == tested and -300 <= age <= SIBLING_MAX_AGE:
             print("LOCK-SIBLINGS-1: only our own packages moved since the session's run: "
                   + ", ".join(f"{n} {str(was.get(n))[:7]} -> {r[:7]}" for n, r in sorted(refs.items()) if was.get(n) != r))
             have["lock_sha256"] = a["lock_sha256"]
@@ -203,7 +211,7 @@ def session(base):
         lock_drift(work)
         f = fields(work, tree)
         if not lock_tracked(work):
-            f["lock_siblings_sha256"], f["siblings"] = sibling_lock(work)
+            f["siblings"] = sibling_lock(work)[1]
             f["resolved_at"] = int(time.time())
         os.makedirs(STATE_DIR, exist_ok=True)
         fenv = fixed_env(work)
