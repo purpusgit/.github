@@ -260,43 +260,43 @@ def lock_drift(work):
 
 
 def parse_report(path):
-    """Counts from the JSON reporter. Returns passed, failed, skipped, loaded suite paths, failure names, load errors."""
-    names, suites, skipped_ids = {}, {}, set()
     passed = failed = skipped = errors = 0
-    bad = []
+    loaded, names, tests = set(), [], {}
+    suites = {}
     for line in open(path, encoding="utf-8", errors="replace"):
-        line = line.strip()
-        if not line.startswith("{"):
-            continue
         try:
             e = json.loads(line)
         except ValueError:
             continue
         t = e.get("type")
         if t == "suite":
-            p = e["suite"].get("path") or ""
-            suites[e["suite"]["id"]] = p
+            suites[e["suite"]["id"]] = e["suite"].get("path")
         elif t == "testStart":
-            names[e["test"]["id"]] = (e["test"]["name"], e["test"].get("suiteID"))
-        elif t == "testDone":
-            if e.get("hidden"):
-                continue
+            tests[e["test"]["id"]] = e["test"]
+        elif t == "error":
+            errors += 1
+            names.append(tests.get(e.get("testID"), {}).get("name", "?") + " (error)")
+        elif t == "testDone" and not e.get("hidden"):
+            tt = tests.get(e["testID"], {})
+            p = suites.get(tt.get("suiteID"))
+            if p:
+                loaded.add(os.path.relpath(p, os.getcwd()) if os.path.isabs(p) else p)
             if e.get("skipped"):
                 skipped += 1
             elif e.get("result") == "success":
                 passed += 1
             else:
                 failed += 1
-                n, s = names.get(e["testID"], ("?", None))
-                bad.append(f"{suites.get(s, '?')}: {n}")
-        elif t == "error" and e.get("isFailure") is False:
-            errors += 1
-    here = os.path.dirname(os.path.dirname(path))
-    loaded = {os.path.relpath(p, here).replace(os.sep, "/") if os.path.isabs(p) else p for p in suites.values() if p}
-    return passed, failed, skipped, loaded, bad, errors
+                names.append(tt.get("name", "?"))
+    # suite paths can be absolute: normalise to test/...
+    norm = set()
+    for p in loaded:
+        i = p.replace(os.sep, "/").find("test/")
+        norm.add(p[i:] if i >= 0 else p)
+    return passed, failed, skipped, norm, names, errors
 
 
-# ---------------------------------------------------------------- CI mode
+# ---------------------------------------------------------------- ci-check mode
 def gh(url, token, method="GET", data=None):
     req = urllib.request.Request(url, method=method, data=json.dumps(data).encode() if data else None,
                                  headers={"Authorization": "Bearer " + token, "Accept": "application/vnd.github+json"})
