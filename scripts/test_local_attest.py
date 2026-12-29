@@ -107,6 +107,13 @@ class LockSiblings(unittest.TestCase):
     def test_only_a_sibling_commit_moved(self):
         self.assertIsNone(self.check(lock(core="d" * 40)))
 
+    def test_a_sibling_commit_that_lost_its_quotes(self):
+        # pub quotes a commit that starts with a digit and leaves one that starts with a letter bare (pkg_orbit_japa#1500,
+        # 29 Dec: "5a9c..." in the session, b8fc... in CI).
+        ci = lock(core="b" + "d" * 39).replace('"b' + "d" * 39 + '"', "b" + "d" * 39)
+        self.assertNotIn('"b' + "d" * 39, ci)
+        self.assertIsNone(self.check(ci))
+
     def test_not_after_three_hours(self):
         self.assertEqual(self.check(lock(core="d" * 40), age=3 * 3600 + 1), "lock_sha256")
 

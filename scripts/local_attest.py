@@ -149,9 +149,11 @@ def sibling_lock(root):
     keep, refs = [], {}
     text = open(os.path.join(root, "pubspec.lock"), encoding="utf-8").read()
     for block in re.split(r"(?m)^(?=  \S)", text):  # one block for each package
-        m = re.search(r'(?m)^\s+resolved-ref: "?([0-9a-f]{40})"?\s*$', block)
+        # The quotes go too: pub quotes a commit that starts with a digit ("5a9c...") and leaves one that starts with a
+        # letter bare (b8fc...), so keeping them would let the hash change with the commit's first character.
+        m = re.search(r'(?m)^\s+resolved-ref: ("?([0-9a-f]{40})"?)\s*$', block)
         if m and SIBLING_URL.search(block) and re.search(r"(?m)^\s+source: git\s*$", block):
-            refs[block.split(":", 1)[0].strip()] = m.group(1)
+            refs[block.split(":", 1)[0].strip()] = m.group(2)
             block = block[:m.start(1)] + "SIBLING" + block[m.end(1):]
         keep.append(block)
     return hashlib.sha256("".join(keep).encode()).hexdigest(), refs
