@@ -1,0 +1,29 @@
+{
+ "version": "v1",
+ "merge_tree": "45c66d06e76f0c96b51265c687d8f9041ef51a15",
+ "code_sha256": "d5312625ebd717ad2ae43d4393e89614a022319f8912cabf36048815563d4492",
+ "sdk": {
+  "framework": "00b0c91f06209d9e4a41f71b7a512d6eb3b9c694",
+  "engine": "42d3d75a56efe1a2e9902f52dc8006099c45d937",
+  "dart": "3.11.5"
+ },
+ "lock_sha256": "5686780bd56d01a97494a0a9e948e298cc5df143c43a31acc82955fa3f8b222e",
+ "env_sha256": "88ccaf1d213908ad97a92517dfd36c0ab9540bb1a440c8599a008eb8d766f808",
+ "suite_sha256": "44967afdaeb9f02cf571d84eb3fb121803202cc76f3029f1d8b9b1b133e10bfc",
+ "command": "flutter test --reporter json",
+ "siblings": {
+  "orbit_client_core": "3cd6d0e15518a79b830acb7a99f5a28f68360711",
+  "orbit_inapp_purchase": "bdc3515a24ccdaa196ae2a3648ddd38ec0ec508f",
+  "orbit_nlq": "b5daf1f4e86ded607875cf9433cbd1b1c6ce9e2e",
+  "pkg_orbit_events": "fe2b1ca6b75574fa401c7cae68ad25d5f42bc7d1"
+ },
+ "resolved_at": 1798646451,
+ "head_sha": "91a6ae188653aa07823eecd21dee2636afa26b67",
+ "base_sha": "fe95c83b7dbac8e2429634800049f88959b50788",
+ "passed": 6779,
+ "skipped": 54,
+ "seconds": 1034,
+ "files": 565,
+ "wrapper_sha": "92bcdfaee0472c180b1db965c7dd15c2619cf8bbf3412e05b4f6b32136ea8fd3",
+ "key": "b4a0273c6ef08d765ad4e668a377b64bec27f498cc7b2dc3c49b9f22316e4688"
+}
