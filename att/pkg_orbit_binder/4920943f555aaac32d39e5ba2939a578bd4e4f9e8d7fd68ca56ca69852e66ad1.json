@@ -1,0 +1,39 @@
+{
+ "version": "v1",
+ "merge_tree": "90985bb8cf85a6ff4a0ddcdd4047c9c2f8fe3d17",
+ "code_sha256": "4920943f555aaac32d39e5ba2939a578bd4e4f9e8d7fd68ca56ca69852e66ad1",
+ "sdk": {
+  "framework": "00b0c91f06209d9e4a41f71b7a512d6eb3b9c694",
+  "engine": "42d3d75a56efe1a2e9902f52dc8006099c45d937",
+  "dart": "3.11.5"
+ },
+ "lock_sha256": "fb9e20f29fc9d4549aeef8554e09f14f9b9b8a44c60f15b0ae2fd41caa5e6503",
+ "env_sha256": "7d7755a0d1884462c1c12ba37d324bef99247348757aa97fc196e58849a6c4b1",
+ "suite_sha256": "9281d6bac71c74b2f11c184c9fe1623716876fdc0c037e5bffaa7f00ed5ce6c5",
+ "command": "flutter test --reporter json",
+ "siblings": {
+  "create_configure": "2a5ee6f782938d763f1eec27aec86a3382ba32c5",
+  "mic_stream": "fe95c83b7dbac8e2429634800049f88959b50788",
+  "new_social": "476ebbd3e12d97691285f64c45e857e3381b66ae",
+  "orbit_auth": "b597b76538e8cfe2856b9697cb4f1643727bc2c7",
+  "orbit_broadcast": "b558eecfd2d9b4152ca9ae9e2e316a2689dc092a",
+  "orbit_client_core": "44e189f763886119c1a8ffb9099d0c34ab8aa944",
+  "orbit_discover": "b0bec0be80026a6e1391bd8dc04d86b210459ed1",
+  "orbit_inapp_purchase": "bdc3515a24ccdaa196ae2a3648ddd38ec0ec508f",
+  "orbit_japa": "fe95c83b7dbac8e2429634800049f88959b50788",
+  "orbit_nlq": "b5daf1f4e86ded607875cf9433cbd1b1c6ce9e2e",
+  "pkg_inapp_chat": "8d0d89cd6767780f68ae441f8ca703526de1be72",
+  "pkg_orbit_events": "ac0016dabd8ce9b91976e49ce7dbf06a1e2a60ae",
+  "pkg_orbit_orgtree": "356a368f5e7f80b1c8b4b3e38a80708d286746f5",
+  "vosk_flutter": "fe95c83b7dbac8e2429634800049f88959b50788"
+ },
+ "resolved_at": 1798838472,
+ "head_sha": "fce2370390f6c19c1f8f0e8e7261cf54197d9c0b",
+ "base_sha": "a8f3405a18b8f5a4db7126dd29a3967b3c0baeea",
+ "passed": 958,
+ "skipped": 1,
+ "seconds": 175,
+ "files": 88,
+ "wrapper_sha": "92bcdfaee0472c180b1db965c7dd15c2619cf8bbf3412e05b4f6b32136ea8fd3",
+ "key": "ba54b8975de433a419fe2bbfd2aef41ff98e68bd5b78d0bfebe42d7ba686f818"
+}
