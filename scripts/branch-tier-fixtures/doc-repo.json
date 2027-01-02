@@ -1,0 +1,1 @@
+{"repo":"purpusgit/specs","responses":{"/repos/purpusgit/specs":[200,{"full_name":"purpusgit/specs","default_branch":"main"}],"/repos/purpusgit/specs/branches?per_page=100&page=1":[200,[{"name":"main"}]]}}

@@ -1,0 +1,1 @@
+{"repo":"purpusgit/service_demo","responses":{"/repos/purpusgit/service_demo":[200,{"full_name":"purpusgit/service_demo","default_branch":"sandbox"}],"/repos/purpusgit/service_demo/branches?per_page=100&page=1":[200,[{"name":"dev"},{"name":"master"},{"name":"sandbox"}]]}}

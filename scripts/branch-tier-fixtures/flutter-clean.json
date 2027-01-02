@@ -1,0 +1,1 @@
+{"repo":"purpusgit/pkg_orbit_demo","responses":{"/repos/purpusgit/pkg_orbit_demo":[200,{"full_name":"purpusgit/pkg_orbit_demo","default_branch":"cwb"}],"/repos/purpusgit/pkg_orbit_demo/branches?per_page=100&page=1":[200,[{"name":"cwb"},{"name":"dev"},{"name":"master"},{"name":"feature/chips"}]]}}
