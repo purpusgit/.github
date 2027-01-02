@@ -1,0 +1,1 @@
+{"repo":"purpusgit/service_public_pages","responses":{"/repos/purpusgit/service_public_pages":[200,{"full_name":"purpusgit/service_public_pages","default_branch":"claude/loving-darwin-fq4y8t"}],"/repos/purpusgit/service_public_pages/branches?per_page=100&page=1":[200,[{"name":"claude/loving-darwin-fq4y8t"},{"name":"sandbox"}]]}}

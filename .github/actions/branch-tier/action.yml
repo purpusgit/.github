@@ -1,0 +1,60 @@
+name: branch-tier
+description: >-
+  BRANCH-TIER-1 in CI (CLOSE-A2-IAC-00 #172): fails when the repo's default or tier branches drift from the one branch
+  rule (working branch cwb for Flutter, sandbox for services, as the default; dev for QA; master for production; no
+  main, prod, production or second working-branch name), and when a PR into master would drop what only master has
+  (promotes are tree-preserving, PROMOTE-PARITY-1). A composite action, so the check run keeps the caller's job name.
+# gate-kind: block (callers may start in report)
+#
+# Each code repo adds .github/workflows/branch-tier.yml:
+#
+#   name: branch-tier
+#   on:
+#     pull_request:
+#     schedule: [{ cron: "17 3 * * *" }]   # drift happens in settings, not in PRs: a daily run catches it between PRs
+#     workflow_dispatch:
+#   permissions:
+#     contents: read
+#   jobs:
+#     branch-tier:                           # the check's name
+#       runs-on: orbit-ci-light
+#       timeout-minutes: 5
+#       steps:
+#         - uses: purpusgit/.github/.github/actions/branch-tier@main
+#           with: { mode: report }           # report until the repo's D1-D5 fixes (rows #170, #171) are done; then block
+#
+# No checkout of the caller is needed: everything is read from the API with the job's own token (contents: read).
+# Never filter it with `paths:` if it is made required. A repo whose name has no family prefix (a test repo) passes
+# `working-branch: cwb` or `sandbox` to be judged. Logic and self-test: scripts/branch_tier_gate.py,
+# scripts/test_branch_tier_gate.py (run by self-test-gates.yml).
+
+inputs:
+  mode:
+    description: block (drift fails the check) or report (drift is printed as warnings, the check passes)
+    default: block
+  working-branch:
+    description: override the family's working branch (cwb or sandbox); empty means judged by the repo name
+    default: ""
+  token:
+    description: token that can read this repo's branches, compare and trees
+    default: ${{ github.token }}
+
+runs:
+  using: composite
+  steps:
+    - name: Check branches against BRANCH-TIER-1
+      shell: bash
+      env:
+        MODE: ${{ inputs.mode }}
+        WORKING: ${{ inputs.working-branch }}
+        GITHUB_TOKEN: ${{ inputs.token }}
+        BASE_REF: ${{ github.event.pull_request.base.ref }}
+        HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      run: |
+        set -euo pipefail
+        args=(--repo "$GITHUB_REPOSITORY" --mode "$MODE")
+        if [ -n "$WORKING" ]; then args+=(--working-branch "$WORKING"); fi
+        if [ -n "$BASE_REF" ]; then args+=(--base-ref "$BASE_REF" --head-sha "$HEAD_SHA"); fi
+        # Run from the gate's own files, never a checkout of the caller: `-I` keeps the working directory off the path.
+        cd "$GITHUB_ACTION_PATH/../../.."
+        python3 -I scripts/branch_tier_gate.py "${args[@]}"
