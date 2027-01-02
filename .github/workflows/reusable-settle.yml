@@ -6,6 +6,8 @@ name: Settle before heavy work (reusable)
 # 42 of the 79 orgs integration-test runs were cancelled after they had already taken a heavy runner.
 # Push and dispatch runs don't wait. Callers also skip the heavy job on drafts:
 #   if: github.event.pull_request.draft != true    (and add ready_for_review to pull_request types)
+# gate-kind: block   (a heavy job `needs:` settle; a failed settle stops it)
+# digest-owner: A2-IAC-00
 
 on:
   workflow_call:
