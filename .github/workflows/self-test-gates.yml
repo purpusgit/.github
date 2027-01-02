@@ -223,3 +223,5 @@ jobs:
         run: python3 scripts/google_client_live_gate.py --demo
       - name: Run local_attest lock-drift self-test (temp git repos, no network)
         run: python3 scripts/test_local_attest.py
+      - name: Run BRANCH-TIER-1 branch-tier gate self-test (fixture API, no network)
+        run: python3 scripts/test_branch_tier_gate.py
